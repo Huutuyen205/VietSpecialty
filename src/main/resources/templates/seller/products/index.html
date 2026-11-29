@@ -101,7 +101,7 @@
                         <td class="py-3 px-4">
                             <div class="flex items-center text-amber-500 font-semibold gap-1">
                                 <i data-lucide="star" class="w-3.5 h-3.5 fill-amber-400"></i>
-                                <span th:text="${p.avgRating}">4.8</span>
+                                <span th:text="${p.reviewCount != null and p.reviewCount > 0} ? ${p.avgRating} : 'Chưa có'">4.8</span>
                             </div>
                         </td>
 

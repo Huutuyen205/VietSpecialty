@@ -74,7 +74,7 @@
             <div class="flex items-center gap-1.5 text-[11px] text-ink-muted mb-2">
                 <div class="flex items-center text-amber-500 font-semibold">
                     <i data-lucide="star" class="w-3 h-3 fill-amber-400 text-amber-400"></i>
-                    <span class="ml-1 text-ink" th:text="${p.avgRating}">4.8</span>
+                    <span class="ml-1 text-ink" th:text="${p.reviewCount != null and p.reviewCount > 0} ? ${p.avgRating} : 'Chưa có đánh giá'">4.8</span>
                 </div>
                 <span class="text-line">•</span>
                 <span th:text="'Đã bán ' + ${p.soldCount}">Đã bán 120</span>

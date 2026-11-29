@@ -107,5 +107,10 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
           AND p.status = com.vietspecialty.domain.enums.ProductStatus.ACTIVE
         """)
     List<Product> findActiveWithDetailsByIds(@Param("ids") Collection<Long> ids);
+
+    /** Điểm đánh giá trung bình của shop, có trọng số theo số lượt đánh giá từng sản phẩm; null nếu chưa có đánh giá nào. */
+    @Query("SELECT SUM(p.avgRating * p.reviewCount) / SUM(p.reviewCount) FROM Product p "
+            + "WHERE p.shop.id = :shopId AND p.reviewCount > 0")
+    java.math.BigDecimal findWeightedAvgRatingByShopId(@Param("shopId") Long shopId);
 }
 

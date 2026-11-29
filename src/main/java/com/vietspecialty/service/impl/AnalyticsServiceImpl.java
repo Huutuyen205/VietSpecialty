@@ -54,7 +54,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 cancelledOrders,
                 totalProducts,
                 lowStockProducts,
-                5.0
+                shopAvgRating(shopId)
         );
     }
 
@@ -89,7 +89,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 cancelledOrders,
                 totalProducts,
                 lowStockProducts,
-                5.0
+                null
         );
     }
 
@@ -99,6 +99,12 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         List<Object[]> rawStats = orderRepository.getDailyRevenuePlatform(startDate);
 
         return mapToDailyRevenueList(rawStats, days);
+    }
+
+    /** Điểm trung bình thật của shop từ các đánh giá hiển thị; null nếu shop chưa có đánh giá. */
+    private Double shopAvgRating(Long shopId) {
+        BigDecimal avg = productRepository.findWeightedAvgRatingByShopId(shopId);
+        return avg != null ? avg.setScale(1, java.math.RoundingMode.HALF_UP).doubleValue() : null;
     }
 
     private List<RevenueStatResponse> mapToDailyRevenueList(List<Object[]> rawStats, int days) {

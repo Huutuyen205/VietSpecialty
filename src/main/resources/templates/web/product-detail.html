@@ -152,9 +152,11 @@
                     <div class="flex items-center">
                         <i data-lucide="star" class="w-4 h-4 fill-amber-400 text-amber-400"></i>
                     </div>
-                    <span class="text-sm text-ink" th:text="${product.avgRating}">4.8</span>
+                    <span class="text-sm text-ink" th:if="${product.reviewCount != null and product.reviewCount > 0}" th:text="${product.avgRating}">4.8</span>
+                    <span class="text-sm text-ink" th:unless="${product.reviewCount != null and product.reviewCount > 0}">Chưa có đánh giá</span>
                     <span class="text-ink-muted font-normal underline cursor-pointer hover:text-primary-700 transition"
                           @click="activeTab = 'reviews'"
+                          th:if="${product.reviewCount != null and product.reviewCount > 0}"
                           th:text="'(' + ${product.reviewCount} + ' đánh giá)'">(36 đánh giá)</span>
                 </div>
                 <div class="w-px h-3.5 bg-line"></div>
@@ -360,7 +362,7 @@
             <!-- Tổng quan rating -->
             <div class="flex flex-col sm:flex-row items-center gap-6 p-6 bg-surface-muted/50 rounded-2xl border border-line">
                 <div class="text-center sm:text-left space-y-1">
-                    <div class="text-4xl font-serif font-extrabold text-primary-700" th:text="${product.avgRating}">4.8</div>
+                    <div class="text-4xl font-serif font-extrabold text-primary-700" th:text="${product.reviewCount != null and product.reviewCount > 0} ? ${product.avgRating} : '—'">4.8</div>
                     <div class="flex items-center text-amber-500 justify-center sm:justify-start">
                         <i data-lucide="star" class="w-4 h-4 fill-amber-400"></i>
                         <i data-lucide="star" class="w-4 h-4 fill-amber-400"></i>
@@ -368,7 +370,7 @@
                         <i data-lucide="star" class="w-4 h-4 fill-amber-400"></i>
                         <i data-lucide="star-half" class="w-4 h-4 fill-amber-400"></i>
                     </div>
-                    <div class="text-xs text-ink-muted" th:text="${product.reviewCount} + ' lượt đánh giá thực tế'">36 lượt đánh giá</div>
+                    <div class="text-xs text-ink-muted" th:text="${product.reviewCount != null and product.reviewCount > 0} ? (${product.reviewCount} + ' lượt đánh giá thực tế') : 'Chưa có đánh giá'">36 lượt đánh giá</div>
                 </div>
                 <div class="text-xs text-ink-muted leading-relaxed sm:border-l sm:border-line sm:pl-6">
                     Mọi đánh giá đều xuất phát từ những khách hàng đã thực sự mua và nhận sản phẩm thành công trên sàn VietSpecialty, đảm bảo tính khách quan và niềm tin người tiêu dùng.

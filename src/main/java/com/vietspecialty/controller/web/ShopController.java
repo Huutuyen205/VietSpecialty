@@ -28,6 +28,7 @@ public class ShopController {
     private final ShopService shopService;
     private final ProductService productService;
     private final CatalogService catalogService;
+    private final com.vietspecialty.repository.ProductRepository productRepository;
 
     @GetMapping("/shops/{slug}")
     public Object shopDetail(
@@ -63,6 +64,8 @@ public class ShopController {
         Page<ProductCardResponse> productPage = productService.searchProducts(filter);
 
         model.addAttribute("shop", shop);
+        java.math.BigDecimal shopRating = productRepository.findWeightedAvgRatingByShopId(shop.id());
+        model.addAttribute("shopRating", shopRating != null ? shopRating.setScale(1, java.math.RoundingMode.HALF_UP) : null);
         model.addAttribute("productPage", productPage);
         model.addAttribute("filter", filter);
         model.addAttribute("categories", catalogService.getAllActiveCategories());
