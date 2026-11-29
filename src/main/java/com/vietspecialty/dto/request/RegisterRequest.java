@@ -12,6 +12,10 @@ public record RegisterRequest(
 
         @NotBlank(message = "Email không được để trống")
         @Email(message = "Định dạng email không hợp lệ")
+        // @Email của Hibernate Validator chấp nhận "user@com" (không có tên miền cấp cao); yêu cầu thêm dạng name@domain.tld
+        @jakarta.validation.constraints.Pattern(
+                regexp = "^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9\\-]+(\\.[A-Za-z0-9\\-]+)*\\.[A-Za-z]{2,}$",
+                message = "Định dạng email không hợp lệ (ví dụ: ten@gmail.com)")
         @Size(max = 150, message = "Email không được vượt quá 150 ký tự")
         String email,
 
