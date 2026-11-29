@@ -1378,6 +1378,17 @@ public class VietSpecialtyRagEngine {
                 .collect(java.util.stream.Collectors.joining(" "));
     }
 
+    public record ShippingPolicy(BigDecimal standardFee, BigDecimal expressFee, BigDecimal freeThreshold) {}
+
+    /** Chính sách phí ship lấy từ cấu hình ứng dụng (cùng nguồn với trang thanh toán). */
+    public ShippingPolicy shippingPolicy() {
+        var s = appProperties.getShipping();
+        return new ShippingPolicy(
+                s != null && s.getStandardFee() != null ? s.getStandardFee() : BigDecimal.valueOf(30000L),
+                s != null && s.getExpressFee() != null ? s.getExpressFee() : BigDecimal.valueOf(50000L),
+                s != null && s.getFreeStandardThreshold() != null ? s.getFreeStandardThreshold() : BigDecimal.valueOf(500000L));
+    }
+
     public String maskPhoneNumber(String phone) {
         if (phone == null || phone.isBlank()) return "***";
         String trimmed = phone.trim();

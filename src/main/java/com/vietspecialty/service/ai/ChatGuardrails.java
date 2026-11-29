@@ -21,9 +21,14 @@ import java.util.regex.Pattern;
 public class ChatGuardrails {
 
     private final VietSpecialtyRagEngine ragEngine;
+    private final ChatCommerceTools tools;
 
     /** Kết quả của guard: nội dung trả lời, ý định và danh sách sản phẩm gợi ý (có thể rỗng). */
-    public record Result(String reply, ChatIntent intent, List<Product> products) {
+    public record Result(String reply, ChatIntent intent, List<Product> products, boolean english) {
+        public Result(String reply, ChatIntent intent, List<Product> products) {
+            this(reply, intent, products, false);
+        }
+
         static Result of(String reply, ChatIntent intent) {
             return new Result(reply, intent, List.of());
         }
@@ -59,15 +64,37 @@ public class ChatGuardrails {
                             + "Bạn đang cần mình giúp gì ạ?",
                     ChatIntent.OTHER));
         }
-        // Câu hỏi tính tổng tiền kèm mã: engine tính toán xử lý (có giải thích mã không hợp lệ + tổng tiền)
-        Optional<Result> fakeVoucher = ragEngine.isCalculationQuestion(message)
-                ? Optional.empty() : unknownVoucherCode(message, norm, activeVouchers);
-        if (fakeVoucher.isPresent()) {
-            return fakeVoucher;
+        if (wantsEnglish(message)) {
+            Optional<Result> en = englishAnswer(norm, activeVouchers);
+            if (en.isPresent()) {
+                return en;
+            }
         }
-        Optional<Result> refund = refundWindowAnswer(norm);
-        if (refund.isPresent()) {
-            return refund;
+        Optional<Result> sad = emotionalSupport(message, norm);
+        if (sad.isPresent()) {
+            return sad;
+        }
+        // Nhiều món + số lượng trong một câu ("2 hộp kẹo dừa với 1 chai nước mắm"): tính bằng code theo từng shop
+        var quote = tools.parseQuote(message, allProducts);
+        if (quote.segments() >= 2 && !quote.lines().isEmpty()
+                && (ragEngine.isCalculationQuestion(message) || norm.contains("tong") || norm.contains("bao nhieu"))) {
+            List<Product> quoted = quote.lines().stream().map(ChatCommerceTools.QuoteLine::product).distinct().toList();
+            return Optional.of(new Result(tools.formatQuote(quote), ChatIntent.PRODUCT_ADVICE, quoted));
+        }
+        // So sánh hai sản phẩm theo dữ liệu thật ("A với B cái nào để lâu hơn / rẻ hơn")
+        Optional<ChatCommerceTools.Comparison> cmp = tools.detectComparison(message, allProducts);
+        if (cmp.isPresent()) {
+            return Optional.of(new Result(tools.formatComparison(cmp.get()), ChatIntent.PRODUCT_ADVICE,
+                    List.of(cmp.get().first(), cmp.get().second())));
+        }
+        Optional<Result> unsold = unsoldItem(message, norm, allProducts);
+        if (unsold.isPresent()) {
+            return unsold;
+        }
+        // Một tin có nhiều ý (mã giả + hủy đơn + hoàn tiền quá hạn...): trả lời đủ từng ý
+        Optional<Result> multi = multiIntent(message, norm, activeVouchers);
+        if (multi.isPresent()) {
+            return multi;
         }
         Optional<Result> unavailable = unavailableFreshItem(message, allProducts);
         if (unavailable.isPresent()) {
@@ -86,6 +113,161 @@ public class ChatGuardrails {
             return math;
         }
         return Optional.empty();
+    }
+
+    // ------------------------------------------------------------------ Cảm xúc
+
+    private static final List<String> SAD_PHRASES = List.of(
+            "buon", "chan nan", "chan doi", "stress", "met moi", "co don", "that tinh", "khoc", "tuyet vong", "ap luc",
+            "lo lang", "nho nha", "te qua", "khong vui", "chan qua", "dang buon", "that vong", "co don");
+    private static final Set<String> COMMERCE_WORDS = Set.of(
+            "mua", "goi", "tu", "van", "gia", "ship", "tang", "bieu", "k", "nghin", "trieu", "voucher",
+            "san", "pham", "dat", "combo", "tong", "bao", "nhieu");
+
+    /** Người dùng chia sẻ cảm xúc tiêu cực: đáp nhẹ nhàng, không đẩy sản phẩm hay mã giảm giá. */
+    Optional<Result> emotionalSupport(String original, String norm) {
+        boolean sad = SAD_PHRASES.stream().anyMatch(p -> hasPhrase(norm, p));
+        if (!sad) {
+            return Optional.empty();
+        }
+        boolean firstPerson = Arrays.stream(norm.split("\\s+")).anyMatch(t -> Set.of("toi", "minh", "em", "tui", "t", "con").contains(t));
+        boolean commerce = Arrays.stream(norm.split("\\s+")).anyMatch(COMMERCE_WORDS::contains)
+                || ragEngine.extractBudgetFilter(norm).hasConstraint();
+        if (!firstPerson || commerce) {
+            return Optional.empty();
+        }
+        return Optional.of(Result.of(
+                "Mình rất tiếc khi nghe bạn đang buồn. 🤍 Có ai đó để chia sẻ đôi khi cũng nhẹ lòng hơn, bạn cứ kể cho mình nghe nếu muốn nhé. "
+                        + "Nếu cảm giác này kéo dài hoặc khiến bạn thấy nặng nề, hãy nói chuyện với người thân, bạn bè hoặc chuyên gia mà bạn tin tưởng. "
+                        + "Khi nào bạn thấy ổn hơn và muốn tìm món gì đó cho bữa ăn, mình luôn sẵn sàng giúp.",
+                ChatIntent.OTHER));
+    }
+
+    // ------------------------------------------------------------------ Hàng sàn không bán
+
+    private static final Set<String> SALE_EXCEPTIONS = Set.of(
+            "si", "le", "online", "ship", "giao", "hang", "tra", "gop", "cod", "vnpay", "voucher", "ma", "giam", "gia",
+            "qua", "tang", "goi", "hoa", "don", "xuat", "khau", "nuoc", "ngoai", "thu", "dem", "cho", "nguoi", "nhieu",
+            "so", "luong", "lon", "dac", "san", "tet", "mon", "gi", "nao", "khong");
+
+    /**
+     * "Bán iPhone không?": hỏi mặt hàng hoàn toàn không có trong catalog -> nói thẳng là không bán, không chào chung chung.
+     * Chỉ áp dụng khi dùng động từ "bán"; cụm có từ nằm trong tên/ danh mục sản phẩm thì để luồng tư vấn xử lý.
+     */
+    Optional<Result> unsoldItem(String original, String norm, List<Product> allProducts) {
+        String[] ow = original.trim().split("\\s+");
+        String[] nw = new String[ow.length];
+        for (int i = 0; i < ow.length; i++) {
+            nw[i] = normWord(ow[i]);
+        }
+        boolean accents = !VietnameseTextUtils.removeAccents(original).equals(original.toLowerCase());
+        Set<String> vocab = new HashSet<>();
+        for (Product p : allProducts) {
+            vocab.addAll(nameWords(p));
+            if (p.getCategory() != null && p.getCategory().getName() != null) {
+                vocab.addAll(Arrays.asList(VietnameseTextUtils.normalizeSearchText(p.getCategory().getName()).split("\\s+")));
+            }
+        }
+        for (int i = 0; i < nw.length; i++) {
+            boolean sellVerb = nw[i].equals("ban") && (ow[i].toLowerCase().contains("á")
+                    || (!accents && i > 0 && (nw[i - 1].equals("shop") || nw[i - 1].equals("co"))));
+            if (!sellVerb) {
+                continue;
+            }
+            int j = -1;
+            for (int k = i + 1; k < nw.length && k <= i + 6; k++) {
+                if (nw[k].equals("khong")) {
+                    j = k;
+                    break;
+                }
+            }
+            if (j <= i + 1) {
+                continue;
+            }
+            List<String> core = new ArrayList<>();
+            StringBuilder shown = new StringBuilder();
+            for (int k = i + 1; k < j; k++) {
+                if (!nw[k].isEmpty() && !ASK_QUALIFIERS.contains(nw[k])) {
+                    core.add(nw[k]);
+                }
+                shown.append(shown.length() > 0 ? " " : "").append(ow[k].replaceAll("[?!.,;]", ""));
+            }
+            long known = core.stream().filter(vocab::contains).count();
+            if (core.isEmpty() || known * 2 >= core.size() || core.stream().anyMatch(SALE_EXCEPTIONS::contains)) {
+                continue;
+            }
+            return Optional.of(Result.of("Dạ, VietSpecialty **không bán \"" + shown + "\"** ạ. Sàn chỉ bán đặc sản vùng miền đạt chuẩn OCOP "
+                    + "như trà, bánh kẹo, mắm và gia vị, hải sản khô, thịt chế biến, mật ong, rượu. "
+                    + "Bạn cần món đặc sản nào thì cứ nhắn mình nhé.", ChatIntent.PRODUCT_ADVICE));
+        }
+        return Optional.empty();
+    }
+
+    // ------------------------------------------------------------------ Nhiều ý trong một tin
+
+    private static final Pattern ORDER_CODE_IN_TEXT = Pattern.compile("(?i)\\b(VS|VSG|ORD)[0-9A-Z-]{4,20}\\b");
+
+    /** Hướng dẫn hủy đơn đúng cách (mình không thể hủy thay qua chat). */
+    Optional<Result> cancelGuidance(String norm) {
+        if (!(norm.contains("huy don") || norm.contains("huy hang") || norm.contains("huy dat") || norm.contains("huy luon"))) {
+            return Optional.empty();
+        }
+        return Optional.of(Result.of("🧾 **Về việc hủy đơn:** mình không thể hủy đơn thay bạn qua chat. Bạn vào **Tài khoản → Đơn hàng của tôi**, "
+                + "mở đơn cần hủy và bấm **Hủy đơn** khi đơn còn ở trạng thái *chờ thanh toán* hoặc *chờ xác nhận*. "
+                + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.", ChatIntent.POLICY));
+    }
+
+    /** Gộp câu trả lời cho TỪNG ý khi tin nhắn có nhiều yêu cầu (mã giả, hủy đơn, hoàn tiền quá hạn). */
+    Optional<Result> multiIntent(String original, String norm, List<Voucher> activeVouchers) {
+        List<Result> parts = new ArrayList<>();
+        if (!ragEngine.isCalculationQuestion(original)) {
+            unknownVoucherCode(original, norm, activeVouchers).ifPresent(parts::add);
+        }
+        cancelGuidance(norm).ifPresent(parts::add);
+        refundWindowAnswer(norm).ifPresent(parts::add);
+        if (parts.isEmpty()) {
+            return Optional.empty();
+        }
+        String reply = String.join("\n\n", parts.stream().map(Result::reply).toList());
+        return Optional.of(Result.of(reply, parts.size() == 1 ? parts.get(0).intent() : ChatIntent.POLICY));
+    }
+
+    // ------------------------------------------------------------------ Tiếng Anh: trả lời đúng câu hỏi
+
+    /** Câu hỏi tiếng Anh về phí ship / đổi trả / mã giảm giá / thanh toán: trả lời đúng ý bằng số liệu cấu hình thật. */
+    Optional<Result> englishAnswer(String norm, List<Voucher> activeVouchers) {
+        var sh = ragEngine.shippingPolicy();
+        boolean ship = norm.contains("shipping") || norm.contains("delivery") || norm.contains("deliver") || norm.contains("ship ");
+        boolean refund = norm.contains("refund") || norm.contains("return") || norm.contains("exchange");
+        boolean voucher = norm.contains("voucher") || norm.contains("discount") || norm.contains("coupon") || norm.contains("promo");
+        boolean payment = norm.contains("payment") || norm.contains("pay ") || norm.contains("cod") || norm.contains("vnpay");
+        if (!ship && !refund && !voucher && !payment) {
+            return Optional.empty();
+        }
+        StringBuilder sb = new StringBuilder();
+        if (ship) {
+            sb.append("**Shipping fee:** standard delivery is **").append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.standardFee()))
+                    .append(" per parcel** (each shop ships separately). It is **free** when the items from one shop total at least **")
+                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.freeThreshold())).append("**. Express delivery costs **")
+                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.expressFee())).append(" per parcel**. ")
+                    .append("Delivery usually takes 1-2 days within the same province and 2-4 days nationwide.\n\n");
+        }
+        if (refund) {
+            sb.append("**Returns & refunds:** you can ask for an exchange or refund within **48 hours** of receiving the order if the item is damaged, moldy or not as described. ")
+                    .append("Go to *My orders* → open the order → *Request refund* and give a reason; the admin team reviews it.\n\n");
+        }
+        if (voucher) {
+            if (activeVouchers == null || activeVouchers.isEmpty()) {
+                sb.append("**Vouchers:** there are no active voucher codes right now.\n\n");
+            } else {
+                sb.append("**Active voucher codes:** ").append(activeVouchers.stream().limit(5)
+                        .map(v -> "`" + v.getCode() + "`").collect(java.util.stream.Collectors.joining(", "))).append(". Enter a code at checkout.\n\n");
+            }
+        }
+        if (payment) {
+            sb.append("**Payment:** cash on delivery (COD) or online via VNPay (QR / domestic ATM card).\n\n");
+        }
+        return Optional.of(new Result(sb.toString().trim(), ChatIntent.POLICY, List.of(), true));
     }
 
     private static final Pattern UPPER_TOKEN = Pattern.compile("\\b[A-Z][A-Z0-9_-]{4,29}\\b");
@@ -147,11 +329,6 @@ public class ChatGuardrails {
             sb.append(" Các mã đang mở hiện nay: ");
             sb.append(activeVouchers.stream().limit(5).map(v -> "**`" + v.getCode() + "`**")
                     .collect(java.util.stream.Collectors.joining(", "))).append(".");
-        }
-        if (norm.contains("huy don") || norm.contains("huy hang") || norm.contains("huy dat")) {
-            sb.append("\n\n🧾 **Về việc hủy đơn:** mình không thể hủy đơn thay bạn qua chat. Bạn vào **Tài khoản → Đơn hàng của tôi**, "
-                    + "mở đơn cần hủy và bấm **Hủy đơn** khi đơn còn ở trạng thái *chờ thanh toán* hoặc *chờ xác nhận*. "
-                    + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.");
         }
         return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
     }
@@ -288,6 +465,50 @@ public class ChatGuardrails {
                 + vietnameseReply;
     }
 
+    /** Từ kết thúc một cụm loại trừ (bắt đầu phần giá/ngân sách hoặc mệnh đề khác). */
+    private static final Set<String> EXCLUSION_STOPPERS = Set.of(
+            ",", ";", "duoi", "tren", "tam", "khoang", "toi", "den", "tu", "voi", "va", "nhung", "ma", "the", "nhe", "nha",
+            "do", "lai", "tram", "nghin", "ngan", "trieu", "k", "gia", "sach", "can", "tim", "mua", "cho");
+
+    private static final Pattern VN_HUNDREDS = Pattern.compile(
+            "(?:(một|hai|ba|bốn|năm|sáu|bảy|tám|chín)\\s+)?trăm(\\s+rưỡi)?");
+    private static final Pattern VN_MILLIONS = Pattern.compile(
+            "(?:(một|hai|ba|bốn|năm)\\s+)?triệu(\\s+rưỡi)?");
+    private static final Map<String, Integer> VN_DIGITS = Map.of(
+            "một", 1, "hai", 2, "ba", 3, "bốn", 4, "năm", 5, "sáu", 6, "bảy", 7, "tám", 8, "chín", 9);
+
+    private static boolean hasPhrase(String normText, String phrase) {
+        return (" " + normText + " ").contains(" " + phrase + " ");
+    }
+
+    /** Ngân sách trần: số kèm đơn vị ("100k") hoặc lời nói ("trăm rưỡi" = 150.000₫, "hai trăm" = 200.000₫). */
+    VietSpecialtyRagEngine.BudgetFilter effectiveBudget(String original) {
+        VietSpecialtyRagEngine.BudgetFilter b = ragEngine.extractBudgetFilter(original);
+        if (b.hasConstraint()) {
+            return b;
+        }
+        String lower = original.toLowerCase();
+        // Không dấu ("tam tram ruoi") thì "tam" được hiểu là "tầm"; thử thêm bản có dấu bằng cách chuẩn hóa chữ số
+        boolean accents = !VietnameseTextUtils.removeAccents(original).equals(lower);
+        if (!accents) {
+            lower = lower.replaceAll("\\btram\\b", "trăm").replaceAll("\\bruoi\\b", "rưỡi").replaceAll("\\btrieu\\b", "triệu")
+                    .replaceAll("\\bmot\\b", "một").replaceAll("\\bbon\\b", "bốn").replaceAll("\\bnam\\b", "năm")
+                    .replaceAll("\\bsau\\b", "sáu").replaceAll("\\bbay\\b", "bảy").replaceAll("\\bchin\\b", "chín")
+                    .replaceAll("\\btam\\s+(?=trăm)", "");
+        }
+        var m = VN_MILLIONS.matcher(lower);
+        if (m.find()) {
+            long v = (m.group(1) != null ? VN_DIGITS.get(m.group(1)) : 1) * 1_000_000L + (m.group(2) != null ? 500_000L : 0);
+            return new VietSpecialtyRagEngine.BudgetFilter(null, java.math.BigDecimal.valueOf(v));
+        }
+        m = VN_HUNDREDS.matcher(lower);
+        if (m.find()) {
+            long v = (m.group(1) != null ? VN_DIGITS.get(m.group(1)) : 1) * 100_000L + (m.group(2) != null ? 50_000L : 0);
+            return new VietSpecialtyRagEngine.BudgetFilter(null, java.math.BigDecimal.valueOf(v));
+        }
+        return b;
+    }
+
     private static final Set<String> NEGATION_HEADS =Set.of("khong", "ko", "dung", "tranh", "tru", "bo");
     private static final Set<String> NEGATION_FILLERS = Set.of(
             "lay", "co", "muon", "can", "cho", "mua", "nhe", "a", "nha", "nua", "ban", "mon", "loai", "hang",
@@ -312,38 +533,49 @@ public class ChatGuardrails {
         if (allProducts == null || allProducts.isEmpty()) {
             return Optional.empty();
         }
-        VietSpecialtyRagEngine.BudgetFilter budget = ragEngine.extractBudgetFilter(original);
+        VietSpecialtyRagEngine.BudgetFilter budget = effectiveBudget(original);
 
-        // Từ vựng của catalog: chỉ coi là loại trừ nếu từ đó thật sự xuất hiện trong tên sản phẩm
+        // Từ vựng: từ trong tên sản phẩm (loại trừ theo tên) hoặc cụm trong tên danh mục (loại trừ cả nhóm, ví dụ "hải sản")
         Set<String> vocab = new HashSet<>();
+        Set<String> categoryPhrases = new HashSet<>();
         for (Product p : allProducts) {
             vocab.addAll(nameWords(p));
+            if (p.getCategory() != null && p.getCategory().getName() != null) {
+                categoryPhrases.add(VietnameseTextUtils.normalizeSearchText(p.getCategory().getName()));
+            }
         }
 
+        // Quét mọi chỗ có từ phủ định ("không", "đừng có", "tránh", "trừ"...), lấy cụm theo sau đến khi gặp
+        // phủ định khác, từ chỉ giá/ngân sách, số, dấu phẩy: nhờ vậy "không trà không mắm dưới 100k" (không dấu phẩy) cũng đúng.
         List<List<String>> exclusions = new ArrayList<>();
-        for (String segment : norm.split("[,;]|\\s+va\\s+|\\s+nhung\\s+|\\s+ma\\s+")) {
-            String[] tokens = segment.trim().split("\\s+");
-            if (tokens.length < 2 || !NEGATION_HEADS.contains(tokens[0])) {
-                continue;
-            }
-            if (ragEngine.extractBudgetFilter(segment).hasConstraint()) {
+        String[] toks = norm.replace(",", " , ").replace(";", " ; ").trim().split("\s+");
+        for (int i = 0; i < toks.length; i++) {
+            if (!NEGATION_HEADS.contains(toks[i]) || (i + 1 < toks.length && toks[i + 1].equals("qua"))) {
                 continue;
             }
             List<String> term = new ArrayList<>();
-            for (int i = 1; i < tokens.length; i++) {
-                if (!NEGATION_FILLERS.contains(tokens[i]) && tokens[i].length() >= 2) {
-                    term.add(tokens[i]);
+            for (int j = i + 1; j < toks.length; j++) {
+                String t = toks[j];
+                if (NEGATION_HEADS.contains(t) || EXCLUSION_STOPPERS.contains(t) || t.matches(".*\\d.*")) {
+                    break;
+                }
+                if (!NEGATION_FILLERS.contains(t) && t.length() >= 2) {
+                    term.add(t);
                 }
             }
-            if (!term.isEmpty() && vocab.containsAll(term)) {
+            if (!term.isEmpty() && (vocab.containsAll(term)
+                    || categoryPhrases.stream().anyMatch(c -> hasPhrase(c, String.join(" ", term))))) {
                 exclusions.add(term);
             }
         }
 
         boolean accents = !VietnameseTextUtils.removeAccents(original).equals(original.toLowerCase());
-        boolean wantSavory = original.toLowerCase().contains("mặn") || (!accents && hasWord(norm, "man"));
+        boolean wantSavory = original.toLowerCase().contains("mặn") || (!accents && hasWord(norm, "man"))
+                || hasWord(norm, "nham");
+        boolean negatedSpicy = exclusions.stream().anyMatch(t -> t.contains("cay"));
+        boolean wantSpicy = hasWord(norm, "cay") && !negatedSpicy;
 
-        boolean triggered = !exclusions.isEmpty() || (wantSavory && budget.hasConstraint());
+        boolean triggered = !exclusions.isEmpty() || ((wantSavory || wantSpicy) && budget.hasConstraint());
         if (!triggered) {
             return Optional.empty();
         }
@@ -352,9 +584,21 @@ public class ChatGuardrails {
         List<Product> nearMissBudget = new ArrayList<>();
         for (Product p : allProducts) {
             String name = " " + VietnameseTextUtils.normalizeSearchText(p.getName()) + " ";
-            boolean excluded = exclusions.stream().anyMatch(t -> name.contains(" " + String.join(" ", t) + " "));
+            String categoryName = p.getCategory() != null && p.getCategory().getName() != null
+                    ? VietnameseTextUtils.normalizeSearchText(p.getCategory().getName()) : "";
+            boolean excluded = exclusions.stream().anyMatch(t -> {
+                String phrase = String.join(" ", t);
+                return name.contains(" " + phrase + " ") || hasPhrase(categoryName, phrase) && !vocab.containsAll(t);
+            });
             if (excluded) {
                 continue;
+            }
+            if (wantSpicy) {
+                String text = " " + VietnameseTextUtils.normalizeSearchText(
+                        (p.getName() != null ? p.getName() : "") + " " + (p.getShortDescription() != null ? p.getShortDescription() : "")) + " ";
+                if (!(text.contains(" cay ") || text.contains(" ot ") || text.contains(" tieu "))) {
+                    continue;
+                }
             }
             if (wantSavory && !(p.getCategory() != null && SAVORY_CATEGORY_SLUGS.contains(p.getCategory().getSlug()))) {
                 continue;
@@ -373,6 +617,9 @@ public class ChatGuardrails {
         List<String> labels = new ArrayList<>();
         if (wantSavory) {
             labels.add("món mặn");
+        }
+        if (wantSpicy) {
+            labels.add("cay");
         }
         if (budget.maxPrice() != null) {
             labels.add("dưới " + com.vietspecialty.util.MoneyUtils.formatVnd(budget.maxPrice()));
