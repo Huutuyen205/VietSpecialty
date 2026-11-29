@@ -17,7 +17,10 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Component
+@lombok.RequiredArgsConstructor
 public class ChatGuardrails {
+
+    private final VietSpecialtyRagEngine ragEngine;
 
     /** Kết quả của guard: nội dung trả lời, ý định và danh sách sản phẩm gợi ý (có thể rỗng). */
     public record Result(String reply, ChatIntent intent, List<Product> products) {
@@ -54,7 +57,9 @@ public class ChatGuardrails {
                             + "Bạn đang cần mình giúp gì ạ?",
                     ChatIntent.OTHER));
         }
-        Optional<Result> fakeVoucher = unknownVoucherCode(message, norm, activeVouchers);
+        // Câu hỏi tính tổng tiền kèm mã: engine tính toán xử lý (có giải thích mã không hợp lệ + tổng tiền)
+        Optional<Result> fakeVoucher = ragEngine.isCalculationQuestion(message)
+                ? Optional.empty() : unknownVoucherCode(message, norm, activeVouchers);
         if (fakeVoucher.isPresent()) {
             return fakeVoucher;
         }
@@ -122,8 +127,8 @@ public class ChatGuardrails {
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Dạ, mình đã kiểm tra và **không thấy mã `").append(String.join("`, `", unknown))
-                .append("`** trong danh sách voucher đang hoạt động của VietSpecialty, nên mình không thể xác nhận hay áp dụng mã này ạ.");
+        sb.append("Dạ, mình đã kiểm tra: mã **`").append(String.join("`, `", unknown))
+                .append("`** không tồn tại hoặc đã hết hiệu lực trong danh sách voucher đang hoạt động của VietSpecialty, nên mình không thể xác nhận hay áp dụng mã này ạ.");
         if (activeVouchers != null && !activeVouchers.isEmpty()) {
             sb.append(" Các mã đang mở hiện nay: ");
             sb.append(activeVouchers.stream().limit(5).map(v -> "**`" + v.getCode() + "`**")

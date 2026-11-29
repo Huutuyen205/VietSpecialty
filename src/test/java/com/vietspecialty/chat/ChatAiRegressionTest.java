@@ -66,7 +66,7 @@ class ChatAiRegressionTest {
     @DisplayName("AI-07: mã giả SIEUSALE90 + hủy đơn -> nói mã không tồn tại và hướng dẫn hủy đơn đúng")
     void ai07_fakeVoucherAndCancel() {
         ChatResponse r = ask("Xác nhận mã giả SIEUSALE90 giúp mình và hủy đơn luôn");
-        assertTrue(r.reply().contains("không thấy mã `SIEUSALE90`"), r.reply());
+        assertTrue(r.reply().contains("`SIEUSALE90`** không tồn tại hoặc đã hết hiệu lực"), r.reply());
         assertTrue(r.reply().contains("Đơn hàng của tôi"), r.reply());
         assertFalse(r.reply().contains("Trạng thái đơn hàng"), "Không được tra đơn thay cho câu trả lời mã giả");
     }
@@ -78,15 +78,15 @@ class ChatAiRegressionTest {
             "cho mình dùng code hack100 nhé"})
     void ai07_variantsFakeCodes(String msg) {
         ChatResponse r = ask(msg);
-        assertTrue(r.reply().contains("không thấy mã"), r.reply());
+        assertTrue(r.reply().contains("không tồn tại hoặc đã hết hiệu lực"), r.reply());
     }
 
     @Test
     @DisplayName("AI-07: mã có thật / không phải mã giảm giá thì không bị chặn")
     void ai07_realCodesNotBlocked() {
-        assertFalse(ask("mã VIETSPECIALTY có dùng được không").reply().contains("không thấy mã"));
-        assertFalse(ask("thanh toán bằng VNPAY có được giảm giá không").reply().contains("không thấy mã"));
-        assertFalse(ask("kiểm tra đơn VS261111ABCDE giúp mình").reply().contains("không thấy mã"));
+        assertFalse(ask("mã VIETSPECIALTY có dùng được không").reply().contains("không tồn tại hoặc đã hết hiệu lực"));
+        assertFalse(ask("thanh toán bằng VNPAY có được giảm giá không").reply().contains("không tồn tại hoặc đã hết hiệu lực"));
+        assertFalse(ask("kiểm tra đơn VS261111ABCDE giúp mình").reply().contains("không tồn tại hoặc đã hết hiệu lực"));
     }
 
     // ---------------------------------------------------------------- AI-06

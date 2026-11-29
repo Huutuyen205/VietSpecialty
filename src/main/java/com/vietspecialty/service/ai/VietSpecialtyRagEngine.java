@@ -34,16 +34,17 @@ public class VietSpecialtyRagEngine {
 
     // Regex nhận diện khoảng giá / ngân sách: "dưới 400k", "tầm 500 nghìn", "300.000đ", "từ 100k đến 300k"
     private static final Pattern RANGE_BUDGET_PATTERN = Pattern.compile(
-            "(?i)(?:từ|khoảng)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghìn|ngàn|tr|triệu|đ|đồng|vnd)?\\s*(?:đến|tới|-)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghìn|ngàn|tr|triệu|đ|đồng|vnd)?"
+            // Các pattern ngân sách được áp dụng trên văn bản ĐÃ BỎ DẤU (normalizeSearchText) nên viết không dấu.
+            "(?:tu|khoang)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\s*(?:den|toi|-)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\b"
     );
     private static final Pattern MAX_BUDGET_PATTERN = Pattern.compile(
-            "(?i)(?:dưới|nhỏ hơn|tối đa|không quá|đổ lại|tầm|khoảng|quanh|với)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghìn|ngàn|tr|triệu|đ|đồng|vnd)"
+            "(?:duoi|nho hon|toi da|khong qua|do lai|tam|khoang|quanh|voi)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
     );
     private static final Pattern MIN_BUDGET_PATTERN = Pattern.compile(
-            "(?i)(?:trên|từ|lớn hơn|ít nhất)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghìn|ngàn|tr|triệu|đ|đồng|vnd)"
+            "(?:tren|tu|lon hon|it nhat)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
     );
     private static final Pattern GENERIC_PRICE_TOKEN_PATTERN = Pattern.compile(
-            "(?i)\\b(\\d{2,3})\\s*(k|nghìn|ngàn)\\b|\\b(\\d{3}[.,]\\d{3})\\s*(đ|đồng|vnd)?\\b"
+            "\\b(\\d{2,3})\\s*(k|nghin|ngan)\\b|\\b(\\d{3}[.,]\\d{3})\\s*(d|dong|vnd)?\\b"
     );
 
     // Regex nhận diện số lượng mua: "lấy 2 hộp", "mua 3 gói", "4 chai", "hai hộp"
