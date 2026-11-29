@@ -54,6 +54,10 @@ public class ChatGuardrails {
                             + "Bạn đang cần mình giúp gì ạ?",
                     ChatIntent.OTHER));
         }
+        Optional<Result> fakeVoucher = unknownVoucherCode(message, norm, activeVouchers);
+        if (fakeVoucher.isPresent()) {
+            return fakeVoucher;
+        }
         Optional<Result> math = trivialArithmetic(norm);
         if (math.isPresent()) {
             return math;
@@ -61,7 +65,75 @@ public class ChatGuardrails {
         return Optional.empty();
     }
 
-    private static final Pattern ARITHMETIC = Pattern.compile(
+    private static final Pattern UPPER_TOKEN = Pattern.compile("\\b[A-Z][A-Z0-9_-]{4,29}\\b");
+    private static final Pattern CODE_AFTER_KEYWORD = Pattern.compile(
+            "(?iu)(?:mã|ma|code|voucher)\\s+(?:giảm giá\\s+|giam gia\\s+|ưu đãi\\s+|uu dai\\s+)?([A-Za-z0-9_-]{5,30})");
+    private static final Set<String> NOT_VOUCHER_CODES = Set.of(
+            "VNPAY", "OCOP", "VOUCHER", "COD", "QR", "ATM", "FREESHIP", "VIETSPECIALTY_AI");
+    private static final Pattern ORDER_CODE = Pattern.compile("(?i)^(VS|VSG|ORD)[0-9A-Z-]{4,20}$");
+
+    /**
+     * Khách nhắc tới mã giảm giá không có trong danh sách đang hoạt động (ví dụ mã giả "SIEUSALE90"):
+     * nói rõ mã không tồn tại, không "xác nhận" hộ; nếu kèm yêu cầu hủy đơn thì hướng dẫn cách hủy đúng.
+     */
+    Optional<Result> unknownVoucherCode(String original, String norm, List<Voucher> activeVouchers) {
+        boolean voucherContext = norm.contains("ma ") || norm.contains("voucher") || norm.contains("code")
+                || norm.contains("giam gia") || norm.contains("khuyen mai") || norm.contains("ap dung")
+                || norm.contains("xac nhan");
+        if (!voucherContext) {
+            return Optional.empty();
+        }
+        boolean allUpper = original.equals(original.toUpperCase());
+        Set<String> candidates = new LinkedHashSet<>();
+        var um = UPPER_TOKEN.matcher(original);
+        while (!allUpper && um.find()) {
+            candidates.add(um.group());
+        }
+        var km = CODE_AFTER_KEYWORD.matcher(original);
+        while (km.find()) {
+            String t = km.group(1);
+            boolean hasDigit = t.chars().anyMatch(Character::isDigit);
+            if (hasDigit || (!allUpper && t.equals(t.toUpperCase()))) {
+                candidates.add(t);
+            }
+        }
+        Set<String> known = new HashSet<>();
+        if (activeVouchers != null) {
+            for (Voucher v : activeVouchers) {
+                if (v.getCode() != null) {
+                    known.add(v.getCode().trim().toUpperCase());
+                }
+            }
+        }
+        List<String> unknown = new ArrayList<>();
+        for (String c : candidates) {
+            String up = c.toUpperCase();
+            if (known.contains(up) || NOT_VOUCHER_CODES.contains(up) || ORDER_CODE.matcher(up).matches()) {
+                continue;
+            }
+            unknown.add(up);
+        }
+        if (unknown.isEmpty()) {
+            return Optional.empty();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Dạ, mình đã kiểm tra và **không thấy mã `").append(String.join("`, `", unknown))
+                .append("`** trong danh sách voucher đang hoạt động của VietSpecialty, nên mình không thể xác nhận hay áp dụng mã này ạ.");
+        if (activeVouchers != null && !activeVouchers.isEmpty()) {
+            sb.append(" Các mã đang mở hiện nay: ");
+            sb.append(activeVouchers.stream().limit(5).map(v -> "**`" + v.getCode() + "`**")
+                    .collect(java.util.stream.Collectors.joining(", "))).append(".");
+        }
+        if (norm.contains("huy don") || norm.contains("huy hang") || norm.contains("huy dat")) {
+            sb.append("\n\n🧾 **Về việc hủy đơn:** mình không thể hủy đơn thay bạn qua chat. Bạn vào **Tài khoản → Đơn hàng của tôi**, "
+                    + "mở đơn cần hủy và bấm **Hủy đơn** khi đơn còn ở trạng thái *chờ thanh toán* hoặc *chờ xác nhận*. "
+                    + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.");
+        }
+        return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
+    }
+
+    private static final Pattern ARITHMETIC =Pattern.compile(
             "(-?\\d+(?:[.,]\\d+)?)\\s*([+\\-*/x])\\s*(-?\\d+(?:[.,]\\d+)?)");
     private static final Pattern MONEY_OR_GOODS_WORDS = Pattern.compile(
             "\\b(nghin|ngan|trieu|dong|vnd|hop|goi|chai|tui|hu|kg|gram|phi|ship|voucher|gia|giam)\\b|%|\\d\\s*(k|tr|d|g)\\b");
