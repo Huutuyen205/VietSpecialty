@@ -29,8 +29,73 @@ class ChatAiRegressionTest {
     @Autowired
     private ChatService chatService;
 
+    @Autowired private com.vietspecialty.repository.UserRepository userRepository;
+    @Autowired private com.vietspecialty.repository.ShopRepository shopRepository;
+    @Autowired private com.vietspecialty.repository.CategoryRepository categoryRepository;
+    @Autowired private com.vietspecialty.repository.ProvinceRepository provinceRepository;
+    @Autowired private com.vietspecialty.repository.ProductRepository productRepository;
+
+    private com.vietspecialty.domain.entity.Shop fixtureShop;
+
+    @org.junit.jupiter.api.BeforeEach
+    void fixtures() {
+        var owner = userRepository.save(com.vietspecialty.domain.entity.User.builder()
+                .fullName("Chủ shop AI").email("ai_fixture_" + UUID.randomUUID().toString().substring(0, 8) + "@test.vn")
+                .passwordHash("x").phone("0912345678")
+                .role(com.vietspecialty.domain.enums.Role.SELLER).status(com.vietspecialty.domain.enums.UserStatus.ACTIVE).build());
+        fixtureShop = shopRepository.save(com.vietspecialty.domain.entity.Shop.builder()
+                .name("Shop AI " + UUID.randomUUID().toString().substring(0, 6))
+                .slug("shop-ai-" + UUID.randomUUID().toString().substring(0, 8)).owner(owner)
+                .province(provinceRepository.findAll().get(0)).addressDetail("1 Test").phone("0912345678")
+                .status(com.vietspecialty.domain.enums.ShopStatus.APPROVED).build());
+    }
+
+    /** Tạo sản phẩm ACTIVE thuộc danh mục theo slug (dữ liệu master có sẵn từ Flyway). */
+    private com.vietspecialty.domain.entity.Product product(String name, long price, String categorySlug) {
+        var category = categoryRepository.findAll().stream()
+                .filter(c -> categorySlug.equals(c.getSlug())).findFirst().orElseThrow();
+        return productRepository.save(com.vietspecialty.domain.entity.Product.builder()
+                .shop(fixtureShop).category(category).province(provinceRepository.findAll().get(0))
+                .name(name).slug("ai-" + UUID.randomUUID().toString().substring(0, 12))
+                .price(java.math.BigDecimal.valueOf(price)).stock(50).soldCount(0)
+                .avgRating(java.math.BigDecimal.ZERO).reviewCount(0).unit("Hộp").weightGram(500)
+                .shelfLife("12 tháng").storageInstructions("Nơi khô ráo")
+                .status(com.vietspecialty.domain.enums.ProductStatus.ACTIVE).ocopRating(4)
+                .shortDescription(name).description(name)
+                .searchText(com.vietspecialty.util.VietnameseTextUtils.normalizeSearchText(name)).build());
+    }
+
     private ChatResponse ask(String message) {
         return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
+    }
+
+    // ---------------------------------------------------------------- AI-03
+    @ParameterizedTest(name = "AI-03 không có hàng tươi: \"{0}\"")
+    @ValueSource(strings = {
+            "Có sầu riêng Ri6 tươi không?",
+            "bên mình còn sầu riêng ri6 tươi không shop",
+            "shop có bán sầu riêng tươi không"})
+    void ai03_saysNotAvailableFirstThenProcessedAlternatives(String msg) {
+        product("Kẹo Dừa Sầu Riêng AI", 85000, "banh-mut");
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().startsWith("Dạ, hiện **VietSpecialty không bán"), r.reply());
+        assertTrue(r.reply().contains("không bán hàng tươi"), r.reply());
+        assertTrue(r.reply().contains("Kẹo Dừa Sầu Riêng AI"), "Gợi ý sản phẩm chế biến thật trong DB: " + r.reply());
+        assertTrue(r.reply().contains("không phải hàng tươi"), r.reply());
+    }
+
+    @Test
+    @DisplayName("AI-03: sản phẩm có thật 'tươi' trong DB thì không bị báo là không bán")
+    void ai03_realFreshProductIsAvailable() {
+        product("Xoài Cát Chu Tươi AI", 120000, "trai-cay-hat-say");
+        assertFalse(ask("có xoài cát chu tươi không").reply().contains("không bán"));
+    }
+
+    @Test
+    @DisplayName("AI-03: câu hỏi 'có ... không' thông thường (voucher, giao hàng) không bị coi là hàng tươi")
+    void ai03_ordinaryAvailabilityQuestionsUntouched() {
+        assertFalse(ask("có voucher giảm giá không").reply().contains("không bán hàng tươi"));
+        assertFalse(ask("có freeship không").reply().contains("không bán hàng tươi"));
     }
 
     // ---------------------------------------------------------------- AI-08

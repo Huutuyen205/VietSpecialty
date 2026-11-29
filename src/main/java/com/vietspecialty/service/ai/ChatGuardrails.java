@@ -67,6 +67,10 @@ public class ChatGuardrails {
         if (refund.isPresent()) {
             return refund;
         }
+        Optional<Result> unavailable = unavailableFreshItem(message, allProducts);
+        if (unavailable.isPresent()) {
+            return unavailable;
+        }
         Optional<Result> math = trivialArithmetic(norm);
         if (math.isPresent()) {
             return math;
@@ -140,6 +144,85 @@ public class ChatGuardrails {
                     + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.");
         }
         return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
+    }
+
+    private static final Set<String> ASK_QUALIFIERS = Set.of(
+            "ban", "khong", "a", "nhe", "nha", "cho", "minh", "toi", "loai", "hang", "gi", "nao", "nua", "duoc",
+            "shop", "san", "nay", "cua", "va", "cung", "mon", "tuoi", "ngon", "moi", "chua", "the");
+
+    /** Đã bỏ dấu + bỏ dấu câu của từng từ, dùng để so khớp theo từ nguyên vẹn. */
+    private static String normWord(String w) {
+        return VietnameseTextUtils.normalizeSearchText(w).replaceAll("[^a-z0-9]", "");
+    }
+
+    /**
+     * Hỏi "có X tươi không?" (hàng tươi/sống): sàn chỉ bán đặc sản đóng gói/chế biến, nên chỉ coi là có khi
+     * tên một sản phẩm thật chứa đủ các từ khóa của X VÀ từ "tươi". Khi không có thì nói rõ là KHÔNG có trước,
+     * rồi mới gợi ý sản phẩm chế biến liên quan (nêu rõ đó không phải hàng tươi).
+     */
+    Optional<Result> unavailableFreshItem(String original, List<Product> allProducts) {
+        String[] ow = original.trim().split("\\s+");
+        String[] nw = new String[ow.length];
+        for (int i = 0; i < ow.length; i++) {
+            nw[i] = normWord(ow[i]);
+        }
+        for (int i = 0; i < nw.length; i++) {
+            if (!(nw[i].equals("co") || nw[i].equals("con") || nw[i].equals("ban"))) {
+                continue;
+            }
+            int j = -1;
+            for (int k = i + 1; k < nw.length && k <= i + 7; k++) {
+                if (nw[k].equals("khong")) {
+                    j = k;
+                    break;
+                }
+            }
+            if (j <= i + 1) {
+                continue;
+            }
+            List<String> core = new ArrayList<>();
+            boolean fresh = false;
+            StringBuilder shown = new StringBuilder();
+            for (int k = i + 1; k < j; k++) {
+                if (nw[k].equals("tuoi")) {
+                    fresh = true;
+                }
+                if (!ASK_QUALIFIERS.contains(nw[k]) && !nw[k].isEmpty()) {
+                    core.add(nw[k]);
+                }
+                shown.append(shown.length() > 0 ? " " : "").append(ow[k].replaceAll("[?!.,;]", ""));
+            }
+            if (!fresh || core.isEmpty()) {
+                continue;
+            }
+            List<Product> matches = new ArrayList<>();
+            List<Product> related = new ArrayList<>();
+            for (Product p : allProducts) {
+                Set<String> nameWords = new HashSet<>(Arrays.asList(
+                        VietnameseTextUtils.normalizeSearchText(p.getName()).split("\\s+")));
+                if (nameWords.containsAll(core) && nameWords.contains("tuoi")) {
+                    matches.add(p);
+                } else if (core.stream().filter(nameWords::contains).count() >= Math.min(2, core.size())) {
+                    related.add(p);
+                }
+            }
+            if (!matches.isEmpty()) {
+                return Optional.empty();
+            }
+            List<Product> alternatives = related.stream().limit(3).toList();
+            StringBuilder sb = new StringBuilder();
+            sb.append("Dạ, hiện **VietSpecialty không bán \"").append(shown).append("\"** ạ — sàn chỉ có đặc sản đóng gói/chế biến đạt chuẩn OCOP, ")
+                    .append("không bán hàng tươi nguyên trái.");
+            if (!alternatives.isEmpty()) {
+                sb.append("\n\nNếu bạn thích hương vị tương tự, đây là sản phẩm **chế biến** đang có trên sàn (không phải hàng tươi):\n");
+                for (Product p : alternatives) {
+                    sb.append("● **").append(p.getName()).append("** — ")
+                            .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("\n");
+                }
+            }
+            return Optional.of(new Result(sb.toString().trim(), ChatIntent.PRODUCT_ADVICE, alternatives));
+        }
+        return Optional.empty();
     }
 
     private static final Pattern ELAPSED = Pattern.compile(
