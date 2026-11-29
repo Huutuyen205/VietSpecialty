@@ -33,7 +33,9 @@ public class ChatGuardrails {
     private static final Set<String> GREETING_FILLERS = Set.of(
             "ban", "shop", "ad", "admin", "nhe", "nha", "a", "oi", "bot", "minh", "em", "anh", "chi",
             "vietspecialty", "tro", "ly", "ai", "buoi", "sang", "trua", "chieu", "toi", "moi", "nguoi",
-            "cac", "quan", "ca");
+            "cac", "quan", "ca",
+            // lời chào kèm yêu cầu ngôn ngữ ("hello, please answer in English", "chào, trả lời tiếng Anh nhé")
+            "please", "answer", "reply", "in", "english", "speak", "respond", "tieng", "bang", "noi", "tra", "loi");
 
     public Optional<Result> evaluate(String message, List<Product> allProducts, List<Voucher> activeVouchers) {
         if (message == null || message.isBlank()) {
@@ -227,6 +229,63 @@ public class ChatGuardrails {
         }
         sb.append(MEDICAL_DISCLAIMER);
         return Optional.of(new Result(sb.toString(), ChatIntent.PRODUCT_ADVICE, top));
+    }
+
+    private static final List<String> ENGLISH_REQUESTS = List.of(
+            "in english", "answer in english", "reply in english", "respond in english", "speak english", "english please",
+            "tieng anh", "bang tieng anh", "noi tieng anh", "tra loi tieng anh");
+    /** Từ chức năng tiếng Anh không trùng với tiếng Việt không dấu. */
+    private static final Set<String> ENGLISH_WORDS = Set.of(
+            "the", "is", "are", "you", "have", "what", "how", "much", "please", "want", "can", "could", "would",
+            "any", "with", "for", "english", "gift", "recommend", "suggest", "price", "buy", "tea", "coffee",
+            "shipping", "order", "under", "below", "which", "where", "do", "does", "your", "my", "best");
+
+    /** Người dùng yêu cầu trả lời bằng tiếng Anh, hoặc viết hẳn bằng tiếng Anh. */
+    public boolean wantsEnglish(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String norm = VietnameseTextUtils.normalizeSearchText(message).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+        String padded = " " + norm + " ";
+        if (ENGLISH_REQUESTS.stream().anyMatch(p -> padded.contains(" " + p + " "))) {
+            return true;
+        }
+        boolean hasVietnameseAccents = !VietnameseTextUtils.removeAccents(message).equals(message.toLowerCase());
+        if (hasVietnameseAccents) {
+            return false;
+        }
+        long hits = Arrays.stream(norm.split(" ")).filter(ENGLISH_WORDS::contains).distinct().count();
+        return hits >= 2;
+    }
+
+    /**
+     * Khi KHÔNG có LLM: dựng câu trả lời tiếng Anh từ dữ liệu thật (tên, giá, tỉnh, OCOP của sản phẩm trong DB).
+     * Với nội dung chưa có bản tiếng Anh (chính sách, đơn hàng...), nói rõ điều đó và kèm bản tiếng Việt.
+     */
+    public String englishFallback(ChatIntent intent, String vietnameseReply, List<Product> products) {
+        StringBuilder sb = new StringBuilder();
+        if (products != null && !products.isEmpty()) {
+            sb.append("Sure! Here are some specialties currently available on **VietSpecialty**:\n\n");
+            for (Product p : products) {
+                sb.append("● **").append(p.getName()).append("** — ")
+                        .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
+                if (p.getProvince() != null) {
+                    sb.append(" (").append(p.getProvince().getName()).append(")");
+                }
+                if (p.getOcopRating() != null) {
+                    sb.append(" — OCOP ").append(p.getOcopRating()).append("★");
+                }
+                sb.append("\n");
+            }
+            sb.append("\nI can also help with price calculation, shipping, vouchers and order tracking.");
+            return sb.toString();
+        }
+        if (vietnameseReply != null && vietnameseReply.startsWith("Dạ chào bạn")) {
+            return "Hello! I'm the AI assistant of **VietSpecialty** 🌾. I can recommend regional specialties by budget or occasion "
+                    + "(gifts, snacks, family meals), look up your orders, and explain vouchers and policies. How can I help you?";
+        }
+        return "I can recommend specialties in English. For this topic my detailed answer is currently available in Vietnamese only:\n\n"
+                + vietnameseReply;
     }
 
     private static final Set<String> NEGATION_HEADS =Set.of("khong", "ko", "dung", "tranh", "tru", "bo");
@@ -550,7 +609,7 @@ public class ChatGuardrails {
         if (!m.find()) {
             return false;
         }
-        String rest = norm.substring(m.end()).trim();
+        String rest = norm.substring(m.end()).replaceAll("[,.!?;]", " ").trim();
         if (rest.isEmpty()) {
             return true;
         }

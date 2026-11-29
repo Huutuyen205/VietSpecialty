@@ -192,9 +192,18 @@ public class ChatServiceImpl implements ChatService {
 
         // 8. Nếu có Google AI Studio API Key hợp lệ (AIza...), kết hợp Gemini Multi-turn LLM với Grounded Context
         // Câu trả lời từ guard là xác định (từ chối/chính sách/dữ liệu DB): không để LLM viết lại
-        String finalReply = guardResult.isPresent() ? groundedReply : tryEnhanceWithGeminiMultiTurn(
-                msg, historyTurns, activeContextProducts, suggestedEntityProducts, activeVouchers, groundedReply
-        );
+        boolean english = guardrails.wantsEnglish(msg);
+        String finalReply;
+        if (guardResult.isPresent() && !english) {
+            finalReply = groundedReply;
+        } else {
+            String enhanced = tryEnhanceWithGeminiMultiTurn(
+                    msg, historyTurns, activeContextProducts, suggestedEntityProducts, activeVouchers, groundedReply, english
+            );
+            finalReply = (english && enhanced == null)
+                    ? guardrails.englishFallback(intent, groundedReply, suggestedEntityProducts)
+                    : (enhanced != null ? enhanced : groundedReply);
+        }
 
         List<ProductCardResponse> suggestedProducts = suggestedEntityProducts.stream()
                 .distinct()
@@ -245,7 +254,8 @@ public class ChatServiceImpl implements ChatService {
             List<Product> activeContextProducts,
             List<Product> suggestedEntityProducts,
             List<Voucher> activeVouchers,
-            String groundedReply
+            String groundedReply,
+            boolean english
     ) {
         String systemPrompt = ragEngine.buildGroundedSystemPrompt(
                 activeContextProducts, suggestedEntityProducts, activeVouchers
@@ -253,14 +263,15 @@ public class ChatServiceImpl implements ChatService {
         String userPromptWithFacts = "Tin nhắn khách hàng: \"" + currentMessage + "\"\n\n" +
                 "[DỮ LIỆU ĐÃ KIỂM CHỨNG TỪ DATABASE VIETSPECIALTY ĐỂ BẠN TRẢ LỜI CHÍNH XÁC]:\n" +
                 groundedReply + "\n\n" +
-                "Hãy trả lời khách hàng thật tự nhiên, thân thiện và giữ nguyên chính xác 100% tên sản phẩm, con số giá tiền, trọng lượng, hạn dùng, cách bảo quản, mã voucher trong dữ liệu trên.";
+                "Hãy trả lời khách hàng thật tự nhiên, thân thiện và giữ nguyên chính xác 100% tên sản phẩm, con số giá tiền, trọng lượng, hạn dùng, cách bảo quản, mã voucher trong dữ liệu trên." +
+                (english ? "\nIMPORTANT: The customer wants an English reply. Answer entirely in English (keep product names and prices exactly as given)." : "");
 
         String llmReply = geminiClient.generateMultiTurnContent(systemPrompt, historyTurns, userPromptWithFacts);
         if (llmReply != null && !llmReply.isBlank()) {
             return llmReply;
         }
         geminiClient.logFallback(geminiClient.isEnabled() ? "Gemini lỗi/không trả kết quả" : "chưa cấu hình khóa Gemini");
-        return groundedReply;
+        return null; // caller dùng câu trả lời dự phòng (tiếng Việt, hoặc tiếng Anh dựng từ dữ liệu thật)
     }
 
     private List<Product> loadAllActiveProductsInitialized() {
@@ -398,7 +409,8 @@ public class ChatServiceImpl implements ChatService {
                 "da day", "huyet ap", "dep da", "thanh nhiet", "am bung", "mon gi", "an gi",
                 "uong gi", "an voi", "an kem", "cham voi", "cham gi", "rau muong", "rau luoc",
                 "thit luoc", "com nong", "chao", "do chua", "do ngot", "do cay", "do kho",
-                "khai vi", "trang mieng", "sinh nhat", "hop mat", "tiec", "bbq", "nuong", "lau"
+                "khai vi", "trang mieng", "sinh nhat", "hop mat", "tiec", "bbq", "nuong", "lau",
+                "gift", "recommend", "suggest", "specialty", "specialties", "souvenir", "snack", "snacks", "coffee", "honey", "tea"
         };
         // Khớp theo TỪ NGUYÊN VẸN (không khớp chuỗi con): "xin chao" không được coi là "chao" (cháo)
         String padded = " " + norm + " ";

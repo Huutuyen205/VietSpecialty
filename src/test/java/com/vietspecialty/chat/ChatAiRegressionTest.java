@@ -69,6 +69,46 @@ class ChatAiRegressionTest {
         return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
     }
 
+    // ---------------------------------------------------------------- AI-05
+    private static boolean looksVietnamese(String s) {
+        return s.matches("(?s).*[ăâêôơưđáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ].*");
+    }
+
+    @ParameterizedTest(name = "AI-05 trả lời tiếng Anh: \"{0}\"")
+    @ValueSource(strings = {
+            "Please answer in English: recommend a gift under 500k",
+            "Recommend a gift for my boss under 500k, reply in English",
+            "What gift do you recommend under 500k?"})
+    void ai05_englishRequestGetsEnglishReplyWithRealProducts(String msg) {
+        product("Trà Thử Nghiệm AI", 300000, "tra-ca-phe");
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().startsWith("Sure!"), r.reply());
+        assertTrue(r.reply().contains("VietSpecialty"), r.reply());
+        assertFalse(r.suggestedProducts().isEmpty(), r.reply());
+        r.suggestedProducts().forEach(p -> {
+            assertTrue(r.reply().contains(p.name()), "Tên sản phẩm thật trong câu trả lời: " + p.name());
+            assertTrue(p.price().longValue() <= 500000);
+        });
+        // Phần khung do hệ thống viết hoàn toàn bằng tiếng Anh (không còn câu dẫn tiếng Việt)
+        assertTrue(r.reply().contains("I can also help with"), r.reply());
+        assertFalse(r.reply().contains("bạn") || r.reply().contains("Mình"), r.reply());
+    }
+
+    @Test
+    @DisplayName("AI-05: lời chào tiếng Anh được chào lại bằng tiếng Anh")
+    void ai05_englishGreeting() {
+        ChatResponse r = ask("hello, please answer in English");
+        assertTrue(r.reply().startsWith("Hello!"), r.reply());
+    }
+
+    @Test
+    @DisplayName("AI-05: câu tiếng Việt vẫn trả lời tiếng Việt")
+    void ai05_vietnameseUnchanged() {
+        ChatResponse r = ask("tư vấn quà biếu sếp dưới 500k");
+        assertTrue(looksVietnamese(r.reply()), r.reply());
+        assertFalse(r.reply().startsWith("Sure!"));
+    }
+
     // ---------------------------------------------------------------- AI-01
     private void diabetesFixtures() {
         product("Kẹo Cu Đơ Thử Nghiệm AI", 70000, "banh-mut");

@@ -38,10 +38,10 @@ public class VietSpecialtyRagEngine {
             "(?:tu|khoang)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\s*(?:den|toi|-)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\b"
     );
     private static final Pattern MAX_BUDGET_PATTERN = Pattern.compile(
-            "(?:duoi|nho hon|toi da|khong qua|do lai|tam|khoang|quanh|voi)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
+            "(?:duoi|nho hon|toi da|khong qua|do lai|tam|khoang|quanh|voi|under|below|less than|up to|at most|max|around|about)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
     );
     private static final Pattern MIN_BUDGET_PATTERN = Pattern.compile(
-            "(?:tren|tu|lon hon|it nhat)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
+            "(?:tren|tu|lon hon|it nhat|over|above|more than|at least)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
     );
     private static final Pattern GENERIC_PRICE_TOKEN_PATTERN = Pattern.compile(
             "\\b(\\d{2,3})\\s*(k|nghin|ngan)\\b|\\b(\\d{3}[.,]\\d{3})\\s*(d|dong|vnd)?\\b"
@@ -565,7 +565,7 @@ public class VietSpecialtyRagEngine {
         }
 
         // 2. Chấm điểm ngữ nghĩa đa chiều
-        boolean isGift = containsAnyWord(norm, "qua", "bieu", "tang", "sep", "tet", "sang trong", "phu huynh", "bo me", "doi tac");
+        boolean isGift = containsAnyWord(norm, "qua", "bieu", "tang", "sep", "tet", "sang trong", "phu huynh", "bo me", "doi tac", "gift", "present", "souvenir");
         boolean isDrinkingSnack = containsAnyWord(norm, "moi nham", "mon nham", "nham", "nhau", "uong bia", "lai rai", "cuoi tuan", "bong da", "ngay mua");
         boolean isVegetablePairing = containsAnyWord(norm, "rau muong", "rau luoc", "thit luoc", "an voi", "an kem", "cham voi", "cham gi", "com nong", "chao");
         boolean isFamilyMeal = isVegetablePairing || containsAnyWord(norm, "mam com", "bua com", "gia dinh", "nau an", "ton com", "an com", "gia vi");
