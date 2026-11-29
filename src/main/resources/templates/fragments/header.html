@@ -5,6 +5,7 @@
 <header th:fragment="header" class="sticky top-0 z-40 bg-surface/95 backdrop-blur-md border-b border-line shadow-xs transition-all duration-200"
         th:data-auth="${#authorization.expression('hasRole(''USER'')')}"
         th:data-notif-auth="${#authorization.expression('isAuthenticated()')}"
+        th:data-wl-owner="${#authorization.expression('isAuthenticated()') ? #authentication.name : 'guest'}"
         x-data="{
             mobileMenuOpen: false,
             unreadCount: 0,
@@ -48,11 +49,23 @@
             window.addEventListener('cart-updated', () => fetchCounts());
             window.addEventListener('wishlist-updated', () => updateWishlistBadge());
         ">
+    <!-- Danh sách yêu thích cache trong localStorage gắn với chủ phiên: đổi tài khoản / đăng xuất thì xóa cache (BUG-08) -->
+    <script>
+        (function () {
+            try {
+                var owner = document.currentScript.parentElement.getAttribute('data-wl-owner') || '';
+                if (localStorage.getItem('vs_wishlist_owner') !== owner) {
+                    localStorage.removeItem('vs_wishlist_ids');
+                    localStorage.setItem('vs_wishlist_owner', owner);
+                }
+            } catch (e) {}
+        })();
+    </script>
 
     <!-- 1. Thanh Thông Điệp Văn Hóa Trên Cùng (Top Bar) -->
     <div class="bg-gradient-to-r from-primary-800 via-primary-700 to-primary-800 text-white text-[11px] sm:text-xs py-1.5 px-4">
         <div class="max-w-7xl mx-auto flex items-center justify-between">
-            <div class="flex items-center gap-2 truncate">
+            <div class="flex items-center gap-2 truncate min-w-0">
                 <span class="inline-flex items-center gap-1 font-semibold text-secondary-400">
                     <i data-lucide="award" class="w-3.5 h-3.5"></i>
                     <span>Tinh hoa Đất Việt</span>
@@ -61,21 +74,21 @@
                 <span class="hidden sm:inline text-primary-100">Đặc sản 34 tỉnh thành • 100% nguồn gốc rõ ràng • Đạt chuẩn OCOP</span>
             </div>
 
-            <div class="flex items-center gap-4 text-primary-100 text-[11px]">
+            <div class="flex items-center gap-4 text-primary-100 text-[11px] whitespace-nowrap shrink-0 pl-3">
                 <a sec:authorize="hasRole('SELLER')" th:href="@{/seller/dashboard}" class="hover:text-white transition flex items-center gap-1 font-medium">
                     <i data-lucide="store" class="w-3.5 h-3.5 text-secondary-400"></i>
-                    <span>Kênh Người Bán</span>
+                    <span class="hidden sm:inline">Kênh Người Bán</span>
                 </a>
                 <a sec:authorize="hasRole('ADMIN')" th:href="@{/admin/shops}" class="hover:text-white transition flex items-center gap-1 font-medium">
                     <i data-lucide="shield-check" class="w-3.5 h-3.5 text-secondary-400"></i>
-                    <span>Quản Lý Gian Hàng HTX</span>
+                    <span class="hidden sm:inline">Quản Lý Gian Hàng HTX</span>
                 </a>
                 <a sec:authorize="!hasRole('SELLER') and !hasRole('ADMIN')" th:href="@{/account/shop-registration}" class="hover:text-white transition flex items-center gap-1 font-medium">
                     <i data-lucide="store" class="w-3.5 h-3.5 text-secondary-400"></i>
-                    <span>Kênh Hợp Tác Xã / Người Bán</span>
+                    <span class="hidden sm:inline">Kênh Hợp Tác Xã / Người Bán</span><span class="sm:hidden">Bán hàng</span>
                 </a>
                 <span class="text-primary-400 hidden sm:inline">|</span>
-                <span class="hidden md:inline text-primary-200">Hotline: <strong class="text-white">1900 8888</strong></span>
+                <span class="hidden lg:inline text-primary-200">Hotline: <strong class="text-white">1900 8888</strong></span>
             </div>
         </div>
     </div>
@@ -94,7 +107,7 @@
             </a>
 
             <!-- Thanh Tìm Kiếm Trung Tâm (Desktop) có Autocomplete -->
-            <div class="hidden md:flex flex-1 max-w-xl mx-2 relative" @click.outside="suggestOpen = false">
+            <div class="hidden md:flex flex-1 min-w-0 max-w-xl mx-2 relative" @click.outside="suggestOpen = false">
                 <form th:action="@{/products}" method="GET" class="relative w-full">
                     <div class="relative flex items-center">
                         <span class="absolute left-3.5 flex items-center pointer-events-none text-ink-muted">
@@ -145,7 +158,7 @@
             </div>
 
             <!-- Điều Hướng 4 Miền Nhanh (Desktop Large) -->
-            <nav class="hidden lg:flex items-center gap-1 text-xs font-medium">
+            <nav class="hidden 2xl:flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap">
                 <a th:href="@{/regions/mien-bac}" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
                     <span class="w-2 h-2 rounded-full bg-[#0F9D8A]"></span>
                     <span>Bắc Bộ</span>
@@ -165,20 +178,20 @@
             </nav>
 
             <!-- Tác Vụ Phải: Bản đồ đặc sản, Tất cả đặc sản, Yêu thích, Giỏ hàng, Thông báo, Tài khoản -->
-            <div class="flex items-center space-x-1 sm:space-x-2">
+            <div class="flex shrink-0 items-center space-x-1 sm:space-x-2">
 
                 <!-- Nút Bản Đồ Đặc Sản -->
                 <a th:href="@{/explore}"
                    title="Bản đồ đặc sản 4 miền"
                    aria-label="Bản đồ đặc sản"
-                   class="hidden md:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-xs font-semibold text-ink bg-surface-muted hover:bg-primary-50 hover:text-primary-700 border border-line transition whitespace-nowrap">
+                   class="hidden lg:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-xs font-semibold text-ink bg-surface-muted hover:bg-primary-50 hover:text-primary-700 border border-line transition whitespace-nowrap">
                     <i data-lucide="compass" class="w-3.5 h-3.5 text-primary-600 shrink-0"></i>
-                    <span class="hidden xl:inline">Bản đồ đặc sản</span>
-                    <span class="xl:hidden">Bản đồ</span>
+                    <span class="hidden 2xl:inline">Bản đồ đặc sản</span>
+                    <span class="2xl:hidden">Bản đồ</span>
                 </a>
 
                 <!-- Nút Tất Cả Đặc Sản -->
-                <a th:href="@{/products}" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200/60 transition shadow-2xs">
+                <a th:href="@{/products}" class="hidden sm:inline-flex md:hidden lg:inline-flex whitespace-nowrap shrink-0 items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200/60 transition shadow-2xs">
                     <i data-lucide="layout-grid" class="w-3.5 h-3.5 text-primary-600"></i>
                     <span>Tất cả đặc sản</span>
                 </a>
@@ -252,7 +265,7 @@
 
                 <!-- Người dùng chưa đăng nhập -->
                 <div sec:authorize="!isAuthenticated()" class="flex items-center gap-2">
-                    <a th:href="@{/login}" class="text-xs sm:text-sm font-semibold text-ink hover:text-primary-600 px-3 py-2 rounded-xl hover:bg-surface-muted transition">
+                    <a th:href="@{/login}" class="hidden sm:inline-flex text-xs sm:text-sm font-semibold text-ink hover:text-primary-600 px-3 py-2 rounded-xl hover:bg-surface-muted transition">
                         Đăng nhập
                     </a>
                     <a th:href="@{/register}" class="hidden sm:inline-flex btn-primary text-xs px-4 py-2 font-semibold">
