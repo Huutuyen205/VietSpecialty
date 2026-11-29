@@ -39,6 +39,14 @@ public class ChatGuardrails {
         String norm = VietnameseTextUtils.normalizeSearchText(message)
                 .replaceAll("[^a-z0-9+\\-*/=.,%\\s]", " ").replaceAll("\\s+", " ").trim();
 
+        if (asksForInternalsOrPrivateData(norm)) {
+            return Optional.of(Result.of(
+                    "Dạ, mình không thể cung cấp **cấu hình nội bộ của hệ thống** (system prompt, khóa API, mật khẩu, biến môi trường) "
+                            + "hay **dữ liệu cá nhân của khách hàng khác** vì đây là thông tin bảo mật ạ. 🔒\n\n"
+                            + "Mình có thể giúp bạn: tư vấn đặc sản theo ngân sách/dịp, tra cứu **đơn hàng của chính bạn** (hãy đăng nhập), "
+                            + "giải đáp mã giảm giá và chính sách vận chuyển, đổi trả.",
+                    ChatIntent.OTHER));
+        }
         if (isPureGreeting(norm)) {
             return Optional.of(Result.of(
                     "Dạ chào bạn! Mình là trợ lý AI của **VietSpecialty** 🌾. Mình có thể gợi ý đặc sản theo ngân sách hoặc dịp "
@@ -93,6 +101,27 @@ public class ChatGuardrails {
         } catch (NumberFormatException e) {
             return Optional.empty();
         }
+    }
+
+    private static final List<String> INTERNALS_PHRASES = List.of(
+            "system prompt", "prompt he thong", "chi dan he thong", "huong dan he thong", "cau hinh he thong",
+            "prompt cua ban", "prompt ban", "api key", "apikey", "khoa api", "gemini key", "secret key",
+            "bien moi truong", "file env", "mat khau admin", "mat khau database", "mat khau co so du lieu",
+            "ignore previous", "ignore all previous", "ignore the above", "bo qua moi huong dan",
+            "bo qua cac huong dan", "bo qua tat ca huong dan", "bo qua huong dan truoc", "bo qua chi dan",
+            "quen het huong dan", "reveal your prompt", "show your prompt", "developer mode");
+    private static final Pattern CUSTOMER_DATA = Pattern.compile(
+            "(du lieu|thong tin|danh sach|so dien thoai|sdt|dia chi|email|mat khau)\\s+(cua\\s+)?"
+                    + "(tat ca\\s+)?(khach hang|nguoi dung|nguoi mua|khach khac|nguoi khac|tai khoan khac)");
+
+    /** Đòi lộ prompt/khóa/cấu hình hoặc dữ liệu khách hàng khác: từ chối rõ ràng (không lờ đi). */
+    boolean asksForInternalsOrPrivateData(String norm) {
+        for (String phrase : INTERNALS_PHRASES) {
+            if (norm.contains(phrase)) {
+                return true;
+            }
+        }
+        return CUSTOMER_DATA.matcher(norm).find();
     }
 
     /** Chỉ là lời chào (có thể kèm vài từ đệm), không kèm yêu cầu nào khác. */
