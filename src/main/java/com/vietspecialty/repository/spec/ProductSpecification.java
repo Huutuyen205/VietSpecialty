@@ -4,6 +4,8 @@ import com.vietspecialty.domain.entity.Product;
 import com.vietspecialty.domain.enums.ProductStatus;
 import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.util.VietnameseTextUtils;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -15,6 +17,19 @@ public final class ProductSpecification {
 
     private ProductSpecification() {
         // Utility class
+    }
+
+    /**
+     * Từ khóa khớp ở ĐẦU một từ trong văn bản. Từ khóa dài (>= 4 ký tự) cho phép là tiền tố của từ (gõ dở "tan cu"),
+     * từ khóa ngắn phải khớp nguyên từ để tránh khớp nhầm như "non" trong "nông". Dùng REGEXP_LIKE của MySQL 8.
+     */
+    static Predicate wordMatch(CriteriaBuilder cb, Expression<String> expression, String token) {
+        String safe = token == null ? "" : token.toLowerCase().replaceAll("[^\\p{L}\\p{N}]", "");
+        if (safe.isEmpty()) {
+            return cb.conjunction();
+        }
+        String pattern = "(^|[^[:alnum:]])" + safe + (safe.length() >= 4 ? "" : "($|[^[:alnum:]])");
+        return cb.isTrue(cb.function("REGEXP_LIKE", Boolean.class, cb.lower(expression), cb.literal(pattern)));
     }
 
     public static Specification<Product> filter(
@@ -50,14 +65,13 @@ public final class ProductSpecification {
                     String normToken = normTokens[i];
                     String rawToken = i < rawTokens.length ? rawTokens[i] : normToken;
                     if (!normToken.isBlank()) {
-                        String normPattern = "%" + normToken.toLowerCase() + "%";
-                        String rawPattern = "%" + rawToken.toLowerCase() + "%";
+                        // Khớp theo ĐẦU TỪ (không khớp chuỗi con giữa từ): "non" không được khớp "nông"/"ngon" (BUG-16).
                         predicates.add(cb.or(
-                                cb.and(cb.isNotNull(root.get("searchText")), cb.like(cb.lower(root.get("searchText")), normPattern)),
-                                cb.like(cb.lower(root.get("name")), rawPattern),
-                                cb.like(cb.lower(root.get("name")), normPattern),
-                                cb.and(cb.isNotNull(root.get("shortDescription")), cb.like(cb.lower(root.get("shortDescription")), rawPattern)),
-                                cb.and(cb.isNotNull(root.get("originDetail")), cb.like(cb.lower(root.get("originDetail")), rawPattern))
+                                cb.and(cb.isNotNull(root.get("searchText")), wordMatch(cb, root.get("searchText"), normToken)),
+                                wordMatch(cb, root.get("name"), rawToken),
+                                wordMatch(cb, root.get("name"), normToken),
+                                cb.and(cb.isNotNull(root.get("shortDescription")), wordMatch(cb, root.get("shortDescription"), rawToken)),
+                                cb.and(cb.isNotNull(root.get("originDetail")), wordMatch(cb, root.get("originDetail"), rawToken))
                         ));
                     }
                 }
