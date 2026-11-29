@@ -105,6 +105,8 @@ public class ProductController {
                     .ifPresent(p -> model.addAttribute("selectedProvince", p));
         }
         model.addAttribute("pageTitle", pageTitle);
+        // Tiêu đề hiển thị trong nội dung: không dùng tên "pageTitle" vì bị tham số fragment layout (có hậu tố) che khuất
+        model.addAttribute("pageHeading", pageTitle);
 
         return "web/products";
     }

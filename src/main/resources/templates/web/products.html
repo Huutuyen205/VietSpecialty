@@ -9,7 +9,7 @@
       )}">
 
 <th:block id="metaBlock">
-    <meta name="description" th:content="'Khám phá danh sách ' + ${pageTitle} + ' thơm ngon, chuẩn nguồn gốc xuất xứ tại sàn thương mại điện tử VietSpecialty.'">
+    <meta name="description" th:content="'Khám phá danh sách ' + ${pageHeading} + ' thơm ngon, chuẩn nguồn gốc xuất xứ tại sàn thương mại điện tử VietSpecialty.'">
 </th:block>
 
 <div id="mainContent" class="space-y-6">
@@ -26,7 +26,7 @@
             <li>
                 <div class="flex items-center">
                     <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-line"></i>
-                    <span class="ml-1 text-ink font-semibold" th:text="${pageTitle}">Đặc sản vùng miền</span>
+                    <span class="ml-1 text-ink font-semibold" th:text="${pageHeading}">Đặc sản vùng miền</span>
                 </div>
             </li>
         </ol>
@@ -236,7 +236,7 @@
             <!-- Toolbar: Tiêu đề, số lượng & Sắp xếp -->
             <div class="bg-surface rounded-2xl p-4 sm:p-5 border border-line shadow-soft flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div>
-                    <h1 class="font-serif font-bold text-lg sm:text-xl text-ink" th:text="${pageTitle}">Danh mục đặc sản</h1>
+                    <h1 class="font-serif font-bold text-lg sm:text-xl text-ink" th:text="${pageHeading}">Danh mục đặc sản</h1>
                     <p class="text-xs text-ink-muted mt-0.5" th:text="'Hiển thị ' + ${productPage.numberOfElements} + ' trên tổng số ' + ${productPage.totalElements} + ' đặc sản'">
                         Hiển thị 16 trên tổng số 120 đặc sản
                     </p>
