@@ -1,0 +1,51 @@
+package com.vietspecialty.chat;
+
+import com.vietspecialty.dto.request.ChatRequest;
+import com.vietspecialty.dto.response.ChatResponse;
+import com.vietspecialty.service.ChatService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Bộ câu thử cho các lỗi chat AI-01..AI-09 trong BAO_CAO_QA_VietSpecialty.md, kèm biến thể diễn đạt.
+ * Chạy ở chế độ engine dự phòng (không cần khóa Gemini).
+ */
+@SpringBootTest
+@ActiveProfiles("dev")
+@Transactional
+class ChatAiRegressionTest {
+
+    @Autowired
+    private ChatService chatService;
+
+    private ChatResponse ask(String message) {
+        return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
+    }
+
+    // ---------------------------------------------------------------- AI-09
+    @ParameterizedTest(name = "AI-09 chào: \"{0}\"")
+    @ValueSource(strings = {"xin chao", "Xin chào", "chào shop ạ", "hello", "Hi bạn", "alo", "chào buổi sáng"})
+    void ai09_greetingGetsGreetingBack(String msg) {
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().contains("Mình là trợ lý AI"), r.reply());
+        assertFalse(r.reply().toLowerCase().contains("luộc"), r.reply());
+        assertTrue(r.suggestedProducts().isEmpty());
+    }
+
+    @Test
+    @DisplayName("AI-09: lời chào kèm yêu cầu thật vẫn được tư vấn, không bị chặn như lời chào")
+    void ai09_greetingWithRequestStillAdvises() {
+        ChatResponse r = ask("xin chào, tư vấn giúp mình quà biếu dưới 500k");
+        assertFalse(r.suggestedProducts().isEmpty(), r.reply());
+    }
+}

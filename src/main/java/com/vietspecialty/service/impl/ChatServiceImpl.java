@@ -36,6 +36,7 @@ public class ChatServiceImpl implements ChatService {
 
     private final GeminiClient geminiClient;
     private final VietSpecialtyRagEngine ragEngine;
+    private final com.vietspecialty.service.ai.ChatGuardrails guardrails;
     private final ChatConversationRepository chatConversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final ProductRepository productRepository;
@@ -102,8 +103,13 @@ public class ChatServiceImpl implements ChatService {
         String groundedReply;
 
         // 5. KIỂM TRA HÀNG RÀO KHUÔN KHỔ WEBSITE (OUT-OF-SCOPE GUARDRAIL)
+        Optional<com.vietspecialty.service.ai.ChatGuardrails.Result> guardResult = guardrails.evaluate(msg, allActiveProducts, activeVouchers);
         List<VietSpecialtyRagEngine.OutOfScopeCategory> outOfScopeCategories = ragEngine.detectOutOfScopeCategories(msg);
-        if (!outOfScopeCategories.isEmpty()) {
+        if (guardResult.isPresent()) {
+            intent = guardResult.get().intent();
+            groundedReply = guardResult.get().reply();
+            suggestedEntityProducts.addAll(guardResult.get().products());
+        } else if (!outOfScopeCategories.isEmpty()) {
             intent = ChatIntent.OTHER;
             groundedReply = ragEngine.buildOutOfScopeResponse(
                     msg, outOfScopeCategories, allActiveProducts, activeVouchers, suggestedEntityProducts
@@ -185,7 +191,8 @@ public class ChatServiceImpl implements ChatService {
         }
 
         // 8. Nếu có Google AI Studio API Key hợp lệ (AIza...), kết hợp Gemini Multi-turn LLM với Grounded Context
-        String finalReply = tryEnhanceWithGeminiMultiTurn(
+        // Câu trả lời từ guard là xác định (từ chối/chính sách/dữ liệu DB): không để LLM viết lại
+        String finalReply = guardResult.isPresent() ? groundedReply : tryEnhanceWithGeminiMultiTurn(
                 msg, historyTurns, activeContextProducts, suggestedEntityProducts, activeVouchers, groundedReply
         );
 
@@ -393,8 +400,23 @@ public class ChatServiceImpl implements ChatService {
                 "thit luoc", "com nong", "chao", "do chua", "do ngot", "do cay", "do kho",
                 "khai vi", "trang mieng", "sinh nhat", "hop mat", "tiec", "bbq", "nuong", "lau"
         };
+        // Khớp theo TỪ NGUYÊN VẸN (không khớp chuỗi con): "xin chao" không được coi là "chao" (cháo)
+        String padded = " " + norm + " ";
+        String lower = " " + msg.toLowerCase() + " ";
         for (String kw : keywords) {
-            if (norm.contains(kw)) {
+            if (!padded.contains(" " + kw + " ") && !padded.matches(".*[\\s,.;!?]" + java.util.regex.Pattern.quote(kw) + "[\\s,.;!?].*")) {
+                continue;
+            }
+            // Từ dễ nhầm sau khi bỏ dấu: chỉ chấp nhận khi người dùng gõ có dấu đúng nghĩa đặc sản
+            // (tỏi/tôi, cá/ca, chè/che, cháo/chao, lẩu/lau, trà/tra)
+            boolean ambiguous = switch (kw) {
+                case "toi" -> !lower.contains("tỏi");
+                case "ca" -> !lower.contains(" cá ");
+                case "chao" -> !lower.contains("cháo");
+                case "lau" -> !lower.contains("lẩu");
+                default -> false;
+            };
+            if (!ambiguous) {
                 return true;
             }
         }
