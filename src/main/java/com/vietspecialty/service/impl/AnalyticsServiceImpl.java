@@ -54,7 +54,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 cancelledOrders,
                 totalProducts,
                 lowStockProducts,
-                shopAvgRating(shopId)
+                shopAvgRating(shopId),
+                orderRepository.countRevenueOrdersByShop(shopId),
+                nz(orderRepository.sumHeldRevenueByShop(shopId)),
+                orderRepository.countHeldOrdersByShop(shopId)
         );
     }
 
@@ -89,7 +92,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 cancelledOrders,
                 totalProducts,
                 lowStockProducts,
-                null
+                null,
+                orderRepository.countRevenueOrdersPlatform(),
+                nz(orderRepository.sumHeldRevenuePlatform()),
+                orderRepository.countByStatusAndPaymentStatus(OrderStatus.DELIVERED, com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING)
         );
     }
 
@@ -102,6 +108,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     }
 
     /** Điểm trung bình thật của shop từ các đánh giá hiển thị; null nếu shop chưa có đánh giá. */
+    private static BigDecimal nz(BigDecimal v) {
+        return v != null ? v : BigDecimal.ZERO;
+    }
+
     private Double shopAvgRating(Long shopId) {
         BigDecimal avg = productRepository.findWeightedAvgRatingByShopId(shopId);
         return avg != null ? avg.setScale(1, java.math.RoundingMode.HALF_UP).doubleValue() : null;

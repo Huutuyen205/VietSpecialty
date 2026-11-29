@@ -68,27 +68,67 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     long countByStatus(OrderStatus status);
 
-    long countByShopIdAndStatusAndPaymentStatusNot(Long shopId, OrderStatus status, OrderPaymentStatus paymentStatus);
+    long countByStatusAndPaymentStatus(OrderStatus status, OrderPaymentStatus paymentStatus);
 
-    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.shop_id = :shopId AND o.status = :status AND o.payment_status <> 'REFUNDED'", nativeQuery = true)
+
+    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.shop_id = :shopId AND o.status = :status AND o.payment_status NOT IN ('REFUND_PENDING', 'REFUNDED')", nativeQuery = true)
     java.math.BigDecimal sumRevenueByShopAndStatus(@Param("shopId") Long shopId, @Param("status") String status);
 
     @Query(value = "SELECT DATE_FORMAT(COALESCE(o.delivered_at, o.created_at), '%d/%m') as day_label, COALESCE(SUM(o.total_amount), 0) as rev, COUNT(o.id) as cnt " +
-                   "FROM orders o WHERE o.shop_id = :shopId AND o.status = 'DELIVERED' AND o.payment_status <> 'REFUNDED' AND COALESCE(o.delivered_at, o.created_at) >= :startDate " +
+                   "FROM orders o WHERE o.shop_id = :shopId AND o.status = 'DELIVERED' AND o.payment_status NOT IN ('REFUND_PENDING', 'REFUNDED') AND COALESCE(o.delivered_at, o.created_at) >= :startDate " +
                    "GROUP BY DATE_FORMAT(COALESCE(o.delivered_at, o.created_at), '%d/%m'), DATE(COALESCE(o.delivered_at, o.created_at)) ORDER BY DATE(COALESCE(o.delivered_at, o.created_at)) ASC", nativeQuery = true)
     List<Object[]> getDailyRevenueByShop(@Param("shopId") Long shopId, @Param("startDate") LocalDateTime startDate);
 
     @Query("SELECT r.id, COALESCE(SUM(o.totalAmount), 0), COUNT(o) " +
            "FROM Order o JOIN o.shop s JOIN s.province p JOIN p.region r " +
-           "WHERE o.status = :status AND o.paymentStatus <> com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED GROUP BY r.id")
+           "WHERE o.status = :status AND o.paymentStatus NOT IN (com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING, com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED) GROUP BY r.id")
     List<Object[]> sumRevenueByRegion(@Param("status") OrderStatus status);
 
-    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.status = :status AND o.payment_status <> 'REFUNDED'", nativeQuery = true)
+    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.status = :status AND o.payment_status NOT IN ('REFUND_PENDING', 'REFUNDED')", nativeQuery = true)
     java.math.BigDecimal sumTotalRevenuePlatform(@Param("status") String status);
 
     @Query(value = "SELECT DATE_FORMAT(COALESCE(o.delivered_at, o.created_at), '%d/%m') as day_label, COALESCE(SUM(o.total_amount), 0) as rev, COUNT(o.id) as cnt " +
-                   "FROM orders o WHERE o.status = 'DELIVERED' AND o.payment_status <> 'REFUNDED' AND COALESCE(o.delivered_at, o.created_at) >= :startDate " +
+                   "FROM orders o WHERE o.status = 'DELIVERED' AND o.payment_status NOT IN ('REFUND_PENDING', 'REFUNDED') AND COALESCE(o.delivered_at, o.created_at) >= :startDate " +
                    "GROUP BY DATE_FORMAT(COALESCE(o.delivered_at, o.created_at), '%d/%m'), DATE(COALESCE(o.delivered_at, o.created_at)) ORDER BY DATE(COALESCE(o.delivered_at, o.created_at)) ASC", nativeQuery = true)
     List<Object[]> getDailyRevenuePlatform(@Param("startDate") LocalDateTime startDate);
+
+    // ---- Điều kiện doanh thu DUY NHẤT: đơn DELIVERED và thanh toán không ở REFUND_PENDING/REFUNDED.
+    // Đơn DELIVERED + REFUND_PENDING là "tạm giữ" (held), đơn DELIVERED + REFUNDED bị loại hẳn.
+
+    String REVENUE_PREDICATE = "o.status = com.vietspecialty.domain.enums.OrderStatus.DELIVERED "
+            + "AND o.paymentStatus NOT IN (com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING, "
+            + "com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED)";
+
+    @Query(value = "SELECT o FROM Order o JOIN FETCH o.shop WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE + " ORDER BY o.createdAt DESC",
+            countQuery = "SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE)
+    Page<Order> findRevenueOrdersByShop(@Param("shopId") Long shopId, Pageable pageable);
+
+    @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE + " ORDER BY o.createdAt DESC")
+    List<Order> findAllRevenueOrdersByShop(@Param("shopId") Long shopId);
+
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE)
+    long countRevenueOrdersByShop(@Param("shopId") Long shopId);
+
+    @Query("SELECT COUNT(o) FROM Order o WHERE " + REVENUE_PREDICATE)
+    long countRevenueOrdersPlatform();
+
+    @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o WHERE o.shop.id = :shopId "
+            + "AND o.status = com.vietspecialty.domain.enums.OrderStatus.DELIVERED "
+            + "AND o.paymentStatus = com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING")
+    java.math.BigDecimal sumHeldRevenueByShop(@Param("shopId") Long shopId);
+
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId "
+            + "AND o.status = com.vietspecialty.domain.enums.OrderStatus.DELIVERED "
+            + "AND o.paymentStatus = com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING")
+    long countHeldOrdersByShop(@Param("shopId") Long shopId);
+
+    @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o "
+            + "WHERE o.status = com.vietspecialty.domain.enums.OrderStatus.DELIVERED "
+            + "AND o.paymentStatus = com.vietspecialty.domain.enums.OrderPaymentStatus.REFUND_PENDING")
+    java.math.BigDecimal sumHeldRevenuePlatform();
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
+    Optional<Order> findByIdForUpdate(@Param("id") Long id);
 }
 

@@ -41,7 +41,7 @@
                 <i data-lucide="wallet" class="w-4 h-4 text-emerald-600"></i>
             </div>
             <div class="text-xl font-bold text-emerald-700" th:text="${#numbers.formatDecimal(stats.totalRevenue, 0, 'POINT', 0, 'COMMA') + '₫'}">0đ</div>
-            <p class="text-[11px] text-ink-muted">Doanh số đơn hoàn thành</p>
+            <p class="text-[11px] text-ink-muted" th:text="${stats.heldOrders > 0} ? ('Doanh số đơn hoàn thành · Tạm giữ chờ hoàn tiền: ' + ${#numbers.formatDecimal(stats.heldRevenue, 0, 'POINT', 0, 'COMMA')} + '₫') : 'Doanh số đơn hoàn thành'">Doanh số đơn hoàn thành</p>
         </div>
 
         <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm space-y-2">

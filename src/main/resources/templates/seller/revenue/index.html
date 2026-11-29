@@ -32,15 +32,15 @@
             </div>
             <div class="text-xl font-extrabold text-emerald-700"
                  th:text="${#numbers.formatDecimal(stats.totalRevenue, 0, 'POINT', 0, 'COMMA') + '₫'}">0₫</div>
-            <p class="text-[11px] text-ink-muted">Từ đơn hàng trạng thái DELIVERED</p>
+            <p class="text-[11px] text-ink-muted">Từ đơn đã giao, không gồm đơn chờ/đã hoàn tiền</p>
         </div>
 
         <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm space-y-2">
             <div class="flex items-center justify-between text-xs text-ink-muted">
-                <span>Đơn hoàn thành</span>
+                <span>Đơn tính doanh thu</span>
                 <i data-lucide="check-circle-2" class="w-4 h-4 text-primary-600"></i>
             </div>
-            <div class="text-xl font-extrabold text-ink" th:text="${stats.completedOrders}">0</div>
+            <div class="text-xl font-extrabold text-ink" th:text="${stats.revenueOrders}">0</div>
             <p class="text-[11px] text-ink-muted" th:text="'Trên tổng số ' + ${stats.totalOrders} + ' đơn hàng'">Trên tổng số 0 đơn</p>
         </div>
 
@@ -64,6 +64,16 @@
         </div>
     </div>
 
+    <!-- Doanh thu tạm giữ: đơn đã giao nhưng đang chờ Ban quản trị duyệt hoàn tiền -->
+    <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between text-xs">
+        <div>
+            <div class="font-bold text-amber-900">Tạm giữ chờ hoàn tiền</div>
+            <div class="text-amber-800" th:text="${stats.heldOrders} + ' đơn đang chờ duyệt hoàn tiền, chưa tính vào doanh thu. Nếu bị từ chối hoàn tiền, đơn sẽ quay lại doanh thu.'">0 đơn</div>
+        </div>
+        <div class="text-lg font-extrabold text-amber-900"
+             th:text="${#numbers.formatDecimal(stats.heldRevenue, 0, 'POINT', 0, 'COMMA') + '₫'}">0₫</div>
+    </div>
+
     <!-- Biểu đồ doanh thu 14 ngày -->
     <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm space-y-4">
         <div class="flex items-center justify-between">
@@ -81,7 +91,7 @@
     <!-- Bảng chi tiết đơn hàng đã giao thành công -->
     <div class="bg-surface rounded-2xl border border-line shadow-sm overflow-hidden">
         <div class="p-4 border-b border-line flex items-center justify-between">
-            <h3 class="font-bold text-sm text-ink">Chi Tiết Đơn Hàng Đã Ghi Nhận Doanh Thu (DELIVERED)</h3>
+            <h3 class="font-bold text-sm text-ink">Chi Tiết Đơn Hàng Đã Ghi Nhận Doanh Thu</h3>
             <span class="text-xs text-ink-muted" th:text="${deliveredOrders.totalElements} + ' đơn hoàn tất'">0 đơn hoàn tất</span>
         </div>
 

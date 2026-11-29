@@ -59,13 +59,13 @@ public class SellerRevenueController {
         }
 
         DashboardSummaryResponse stats = analyticsService.getSellerDashboardSummary(shop.id());
-        Page<OrderSummaryResponse> deliveredOrders = orderService.getSellerOrders(
-                shop.id(), OrderStatus.DELIVERED, null, PageRequest.of(Math.max(0, page), Math.max(1, size))
-        );
+        // Bảng chi tiết dùng CÙNG điều kiện doanh thu với tổng, số đơn, trung bình, biểu đồ và CSV
+        Page<OrderSummaryResponse> deliveredOrders = orderRepository
+                .findRevenueOrdersByShop(shop.id(), PageRequest.of(Math.max(0, page), Math.max(1, size)))
+                .map(com.vietspecialty.mapper.OrderMapper::toSummary);
 
         BigDecimal avgOrderValue = BigDecimal.ZERO;
-        long revenueOrders = orderRepository.countByShopIdAndStatusAndPaymentStatusNot(
-                shop.id(), OrderStatus.DELIVERED, com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED);
+        long revenueOrders = stats.revenueOrders();
         if (revenueOrders > 0 && stats.totalRevenue() != null) {
             avgOrderValue = stats.totalRevenue().divide(
                     BigDecimal.valueOf(revenueOrders), 0, RoundingMode.HALF_UP
@@ -88,9 +88,7 @@ public class SellerRevenueController {
             throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
         }
 
-        List<Order> deliveredOrders = orderRepository.findByShopIdAndStatusOrderByCreatedAtDesc(
-                shop.id(), OrderStatus.DELIVERED
-        );
+        List<Order> deliveredOrders = orderRepository.findAllRevenueOrdersByShop(shop.id());
 
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
         StringBuilder csv = new StringBuilder();
@@ -100,7 +98,6 @@ public class SellerRevenueController {
 
         BigDecimal totalRevenue = BigDecimal.ZERO;
         for (Order o : deliveredOrders) {
-            if (o.getPaymentStatus() == com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED) continue; // đã hoàn tiền: không tính doanh thu
             String createdStr = o.getCreatedAt() != null ? o.getCreatedAt().format(fmt) : "";
             String deliveredStr = o.getDeliveredAt() != null ? o.getDeliveredAt().format(fmt) : createdStr;
             BigDecimal amount = o.getTotalAmount() != null ? o.getTotalAmount() : BigDecimal.ZERO;

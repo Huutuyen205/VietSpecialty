@@ -33,7 +33,7 @@
             <div class="text-xl font-bold text-emerald-700" th:text="${#numbers.formatDecimal(stats.totalRevenue, 0, 'POINT', 0, 'COMMA') + '₫'}">
                 0₫
             </div>
-            <p class="text-[11px] text-stone-400">Doanh thu đơn đã giao thành công</p>
+            <p class="text-[11px] text-stone-400" th:text="${stats.heldOrders > 0} ? ('Đơn đã giao · Tạm giữ chờ hoàn tiền: ' + ${#numbers.formatDecimal(stats.heldRevenue, 0, 'POINT', 0, 'COMMA')} + '₫') : 'Doanh thu đơn đã giao thành công'">Doanh thu đơn đã giao thành công</p>
         </div>
 
         <div class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-2">
