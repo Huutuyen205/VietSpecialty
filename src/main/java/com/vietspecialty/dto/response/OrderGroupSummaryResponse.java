@@ -20,7 +20,8 @@ public record OrderGroupSummaryResponse(
             String shopName,
             BigDecimal totalAmount,
             String totalAmountFormatted,
-            String status
+            String status,
+            String statusDescription
     ) {}
 }
 

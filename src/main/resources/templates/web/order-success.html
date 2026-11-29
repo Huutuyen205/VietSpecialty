@@ -57,7 +57,7 @@
                     <div>
                         <div class="flex items-center gap-2">
                             <span class="font-bold text-ink" th:text="${ord.orderCode}">ORD-20261111-12345</span>
-                            <span class="px-2 py-0.2 rounded-full text-[10px] font-semibold bg-primary-50 text-primary-700" th:text="${ord.status}">PENDING_CONFIRM</span>
+                            <span class="px-2 py-0.2 rounded-full text-[10px] font-semibold bg-primary-50 text-primary-700" th:text="${ord.statusDescription}">Chờ xác nhận</span>
                         </div>
                         <span class="text-[11px] text-ink-muted" th:text="'Gian hàng: ' + ${ord.shopName}">HTX Chè Tân Cương</span>
                     </div>
