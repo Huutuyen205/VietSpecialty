@@ -21,7 +21,7 @@
 
     <!-- TRƯỜNG HỢP 1: GIỎ HÀNG CÓ SẢN PHẨM -->
     <div th:if="${cart != null and !cart.shopGroups.isEmpty()}"
-         class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+         class="pb-24 lg:pb-0 grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
         <!-- CỘT TRÁI: DANH SÁCH SẢN PHẨM PHÂN NHÓM THEO SHOP -->
         <div class="lg:col-span-2 space-y-5">
@@ -132,7 +132,7 @@
         </div>
 
         <!-- CỘT PHẢI: TÓM TẮT ĐƠN HÀNG & NÚT ĐẶT HÀNG (STICKY) -->
-        <div class="lg:col-span-1 space-y-4 lg:sticky lg:top-24">
+        <div class="lg:col-span-1 space-y-4 lg:sticky lg:top-24 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">
             
             <div class="bg-surface rounded-3xl p-6 border border-line shadow-soft space-y-5">
                 <h3 class="font-serif font-bold text-base text-ink pb-3 border-b border-line">Tóm tắt đơn hàng</h3>
