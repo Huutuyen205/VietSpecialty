@@ -6,6 +6,7 @@ import com.vietspecialty.service.ChatService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +31,28 @@ class ChatAiRegressionTest {
 
     private ChatResponse ask(String message) {
         return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
+    }
+
+    // ---------------------------------------------------------------- AI-04
+    @ParameterizedTest(name = "AI-04 toán: \"{0}\" -> {1}")
+    @CsvSource(delimiter = '|', value = {
+            "1+1 bằng mấy|= **2**",
+            "1 + 1 bằng mấy?|= **2**",
+            "2 x 3 bằng bao nhiêu|= **6**",
+            "10/4 = ?|= **2.5**",
+            "12 - 5 bằng mấy|= **7**"
+    })
+    void ai04_trivialMathAnsweredBriefly(String msg, String expected) {
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().contains(expected), r.reply());
+        assertTrue(r.suggestedProducts().isEmpty(), "Không nhồi danh sách đặc sản vào câu trả lời toán");
+        assertTrue(r.reply().length() < 400, "Trả lời phải ngắn");
+    }
+
+    @ParameterizedTest(name = "AI-04 không chặn nhầm: \"{0}\"")
+    @ValueSource(strings = {"3 hộp tỏi đen giá bao nhiêu", "mua 2 hộp x 290k hết bao nhiêu tiền", "quà 500k - 100k voucher còn bao nhiêu"})
+    void ai04_realShoppingMathNotHijacked(String msg) {
+        assertFalse(ask(msg).reply().contains("Mình chuyên tư vấn đặc sản vùng miền nên các bài toán khác"));
     }
 
     // ---------------------------------------------------------------- AI-09

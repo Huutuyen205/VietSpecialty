@@ -46,7 +46,53 @@ public class ChatGuardrails {
                             + "Bạn đang cần mình giúp gì ạ?",
                     ChatIntent.OTHER));
         }
+        Optional<Result> math = trivialArithmetic(norm);
+        if (math.isPresent()) {
+            return math;
+        }
         return Optional.empty();
+    }
+
+    private static final Pattern ARITHMETIC = Pattern.compile(
+            "(-?\\d+(?:[.,]\\d+)?)\\s*([+\\-*/x])\\s*(-?\\d+(?:[.,]\\d+)?)");
+    private static final Pattern MONEY_OR_GOODS_WORDS = Pattern.compile(
+            "\\b(nghin|ngan|trieu|dong|vnd|hop|goi|chai|tui|hu|kg|gram|phi|ship|voucher|gia|giam)\\b|%|\\d\\s*(k|tr|d|g)\\b");
+
+    /** Phép tính số học thuần túy ("1+1 bằng mấy"): trả lời ngắn rồi mời quay lại chủ đề đặc sản. */
+    Optional<Result> trivialArithmetic(String norm) {
+        var m = ARITHMETIC.matcher(norm);
+        if (!m.find()) {
+            return Optional.empty();
+        }
+        boolean asksResult = norm.contains("bang may") || norm.contains("bang bao nhieu")
+                || norm.contains("ket qua") || norm.contains("=") || norm.startsWith("tinh ");
+        if (!asksResult || MONEY_OR_GOODS_WORDS.matcher(norm).find()) {
+            return Optional.empty();
+        }
+        try {
+            java.math.BigDecimal a = new java.math.BigDecimal(m.group(1).replace(',', '.'));
+            java.math.BigDecimal b = new java.math.BigDecimal(m.group(3).replace(',', '.'));
+            String op = m.group(2);
+            java.math.BigDecimal r;
+            switch (op) {
+                case "+" -> r = a.add(b);
+                case "-" -> r = a.subtract(b);
+                case "/" -> {
+                    if (b.signum() == 0) {
+                        return Optional.of(Result.of("Dạ, phép chia cho 0 thì không xác định được ạ 😊. "
+                                + "Mình là trợ lý đặc sản của VietSpecialty, bạn cần tư vấn món gì cứ nhắn mình nhé!", ChatIntent.OTHER));
+                    }
+                    r = a.divide(b, 4, java.math.RoundingMode.HALF_UP);
+                }
+                default -> r = a.multiply(b);
+            }
+            String shown = r.stripTrailingZeros().toPlainString();
+            return Optional.of(Result.of("Dạ, " + m.group(1) + " " + (op.equals("x") ? "×" : op) + " " + m.group(3)
+                    + " = **" + shown + "** ạ 😊. Mình chuyên tư vấn đặc sản vùng miền nên các bài toán khác mình xin phép không hỗ trợ; "
+                    + "nếu bạn cần tính tiền hay phí ship cho đơn đặc sản thì cứ nhắn mình nhé!", ChatIntent.OTHER));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 
     /** Chỉ là lời chào (có thể kèm vài từ đệm), không kèm yêu cầu nào khác. */
