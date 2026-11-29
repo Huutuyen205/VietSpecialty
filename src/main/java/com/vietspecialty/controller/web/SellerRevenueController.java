@@ -64,9 +64,11 @@ public class SellerRevenueController {
         );
 
         BigDecimal avgOrderValue = BigDecimal.ZERO;
-        if (stats.completedOrders() > 0 && stats.totalRevenue() != null) {
+        long revenueOrders = orderRepository.countByShopIdAndStatusAndPaymentStatusNot(
+                shop.id(), OrderStatus.DELIVERED, com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED);
+        if (revenueOrders > 0 && stats.totalRevenue() != null) {
             avgOrderValue = stats.totalRevenue().divide(
-                    BigDecimal.valueOf(stats.completedOrders()), 0, RoundingMode.HALF_UP
+                    BigDecimal.valueOf(revenueOrders), 0, RoundingMode.HALF_UP
             );
         }
 
@@ -98,6 +100,7 @@ public class SellerRevenueController {
 
         BigDecimal totalRevenue = BigDecimal.ZERO;
         for (Order o : deliveredOrders) {
+            if (o.getPaymentStatus() == com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED) continue; // đã hoàn tiền: không tính doanh thu
             String createdStr = o.getCreatedAt() != null ? o.getCreatedAt().format(fmt) : "";
             String deliveredStr = o.getDeliveredAt() != null ? o.getDeliveredAt().format(fmt) : createdStr;
             BigDecimal amount = o.getTotalAmount() != null ? o.getTotalAmount() : BigDecimal.ZERO;

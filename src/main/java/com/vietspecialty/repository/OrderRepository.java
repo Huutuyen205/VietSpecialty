@@ -68,24 +68,26 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     long countByStatus(OrderStatus status);
 
-    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.shop_id = :shopId AND o.status = :status", nativeQuery = true)
+    long countByShopIdAndStatusAndPaymentStatusNot(Long shopId, OrderStatus status, OrderPaymentStatus paymentStatus);
+
+    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.shop_id = :shopId AND o.status = :status AND o.payment_status <> 'REFUNDED'", nativeQuery = true)
     java.math.BigDecimal sumRevenueByShopAndStatus(@Param("shopId") Long shopId, @Param("status") String status);
 
     @Query(value = "SELECT DATE_FORMAT(o.created_at, '%d/%m') as day_label, COALESCE(SUM(o.total_amount), 0) as rev, COUNT(o.id) as cnt " +
-                   "FROM orders o WHERE o.shop_id = :shopId AND o.status = 'DELIVERED' AND o.created_at >= :startDate " +
+                   "FROM orders o WHERE o.shop_id = :shopId AND o.status = 'DELIVERED' AND o.payment_status <> 'REFUNDED' AND o.created_at >= :startDate " +
                    "GROUP BY DATE_FORMAT(o.created_at, '%d/%m'), DATE(o.created_at) ORDER BY DATE(o.created_at) ASC", nativeQuery = true)
     List<Object[]> getDailyRevenueByShop(@Param("shopId") Long shopId, @Param("startDate") LocalDateTime startDate);
 
     @Query("SELECT r.id, COALESCE(SUM(o.totalAmount), 0), COUNT(o) " +
            "FROM Order o JOIN o.shop s JOIN s.province p JOIN p.region r " +
-           "WHERE o.status = :status GROUP BY r.id")
+           "WHERE o.status = :status AND o.paymentStatus <> com.vietspecialty.domain.enums.OrderPaymentStatus.REFUNDED GROUP BY r.id")
     List<Object[]> sumRevenueByRegion(@Param("status") OrderStatus status);
 
-    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.status = :status", nativeQuery = true)
+    @Query(value = "SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.status = :status AND o.payment_status <> 'REFUNDED'", nativeQuery = true)
     java.math.BigDecimal sumTotalRevenuePlatform(@Param("status") String status);
 
     @Query(value = "SELECT DATE_FORMAT(o.created_at, '%d/%m') as day_label, COALESCE(SUM(o.total_amount), 0) as rev, COUNT(o.id) as cnt " +
-                   "FROM orders o WHERE o.status = 'DELIVERED' AND o.created_at >= :startDate " +
+                   "FROM orders o WHERE o.status = 'DELIVERED' AND o.payment_status <> 'REFUNDED' AND o.created_at >= :startDate " +
                    "GROUP BY DATE_FORMAT(o.created_at, '%d/%m'), DATE(o.created_at) ORDER BY DATE(o.created_at) ASC", nativeQuery = true)
     List<Object[]> getDailyRevenuePlatform(@Param("startDate") LocalDateTime startDate);
 }
