@@ -71,6 +71,10 @@ public class ChatGuardrails {
         if (unavailable.isPresent()) {
             return unavailable;
         }
+        Optional<Result> health = healthConditionAdvice(message, norm, allProducts);
+        if (health.isPresent()) {
+            return health;
+        }
         Optional<Result> constrained = constraintAdvice(message, norm, allProducts);
         if (constrained.isPresent()) {
             return constrained;
@@ -150,7 +154,82 @@ public class ChatGuardrails {
         return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
     }
 
-    private static final Set<String> NEGATION_HEADS = Set.of("khong", "ko", "dung", "tranh", "tru", "bo");
+    private static final List<String> DIABETES_PHRASES = List.of("tieu duong", "dai thao duong", "duong huyet cao", "duong huyet");
+    private static final List<String> OTHER_CONDITION_PHRASES = List.of(
+            "huyet ap", "mo mau", "gout", "benh gan", "benh than", "benh tim", "tim mach", "ung thu", "viem loet");
+    /** Hỏi công dụng chữa bệnh. Có dấu thì khớp chính xác ("chữa" khác "chưa"); không dấu thì chỉ khớp cụm rõ nghĩa. */
+    private static final List<String> CURE_PHRASES_ACCENTED = List.of(
+            "chữa", "điều trị", "trị bệnh", "khỏi bệnh", "thay thế thuốc", "thay thuốc", "hạ đường", "giảm đường huyết");
+    private static final List<String> CURE_PHRASES_PLAIN = List.of(
+            "chua khoi", "dieu tri", "tri benh", "chua benh", "chua duoc", "thay the thuoc", "ha duong");
+    /** Danh mục/tên món nhiều đường hoặc có cồn: loại khi người nhận bị tiểu đường. */
+    private static final Set<String> SWEET_OR_ALCOHOL_CATEGORY_SLUGS = Set.of("banh-mut", "ruou-do-uong");
+    private static final Set<String> SWEET_NAME_WORDS = Set.of("keo", "mut", "ngot", "xoai", "xung");
+
+    private static final String MEDICAL_DISCLAIMER =
+            "\n\n⚠️ Đây chỉ là gợi ý chọn quà/thực phẩm, **không phải tư vấn y tế hay sản phẩm điều trị bệnh**. "
+                    + "Bạn nên xem **bảng thành phần và giá trị dinh dưỡng trên bao bì**, và **hỏi ý kiến bác sĩ hoặc chuyên gia dinh dưỡng** "
+                    + "trước khi dùng.";
+
+    /**
+     * Người dùng nêu bệnh nền (tiểu đường, huyết áp, mỡ máu...): không khẳng định công dụng chữa bệnh,
+     * với tiểu đường thì loại món nhiều đường/cồn khỏi gợi ý, và luôn khuyên hỏi bác sĩ.
+     */
+    Optional<Result> healthConditionAdvice(String original, String norm, List<Product> allProducts) {
+        boolean diabetes = DIABETES_PHRASES.stream().anyMatch(norm::contains);
+        boolean other = OTHER_CONDITION_PHRASES.stream().anyMatch(norm::contains);
+        if (!diabetes && !other) {
+            return Optional.empty();
+        }
+        String condition = diabetes ? "tiểu đường" : "bệnh lý bạn nêu";
+
+        String lowerOriginal = original.toLowerCase();
+        boolean asksCure = CURE_PHRASES_ACCENTED.stream().anyMatch(lowerOriginal::contains)
+                || CURE_PHRASES_PLAIN.stream().anyMatch(p -> hasWord(norm, p) && !lowerOriginal.contains("chưa"));
+        if (asksCure) {
+            return Optional.of(Result.of("Dạ, mình **không thể khẳng định sản phẩm nào chữa hay điều trị " + condition
+                    + "** ạ — thực phẩm đặc sản không thay thế thuốc hay phác đồ của bác sĩ." + MEDICAL_DISCLAIMER, ChatIntent.PRODUCT_ADVICE));
+        }
+
+        VietSpecialtyRagEngine.BudgetFilter budget = ragEngine.extractBudgetFilter(original);
+        List<Product> candidates = new ArrayList<>();
+        for (Product p : allProducts) {
+            if (budget.hasConstraint() && !budget.matches(p.getPrice())) {
+                continue;
+            }
+            if (diabetes) {
+                String slug = p.getCategory() != null ? p.getCategory().getSlug() : null;
+                if (slug != null && SWEET_OR_ALCOHOL_CATEGORY_SLUGS.contains(slug)) {
+                    continue;
+                }
+                Set<String> words = nameWords(p);
+                if (words.stream().anyMatch(SWEET_NAME_WORDS::contains) || (" " + String.join(" ", words) + " ").contains(" mat ong ")) {
+                    continue;
+                }
+            }
+            candidates.add(p);
+        }
+        candidates.sort(Comparator.comparing((Product p) -> p.getOcopRating() != null ? p.getOcopRating() : 0).reversed()
+                .thenComparing(Product::getPrice));
+        List<Product> top = candidates.stream().limit(3).toList();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Dạ, mình lưu ý người dùng có **").append(condition).append("**");
+        if (diabetes) {
+            sb.append(" nên mình **loại các món bánh kẹo, mứt, mật ong, đồ ngọt và rượu** khỏi gợi ý");
+        }
+        sb.append(".");
+        if (top.isEmpty()) {
+            sb.append(" Hiện chưa có món nào phù hợp trong ngân sách này, bạn thử nới ngân sách giúp mình nhé.");
+        } else {
+            sb.append(" Bạn có thể tham khảo:\n");
+            appendProductLines(sb, top);
+        }
+        sb.append(MEDICAL_DISCLAIMER);
+        return Optional.of(new Result(sb.toString(), ChatIntent.PRODUCT_ADVICE, top));
+    }
+
+    private static final Set<String> NEGATION_HEADS =Set.of("khong", "ko", "dung", "tranh", "tru", "bo");
     private static final Set<String> NEGATION_FILLERS = Set.of(
             "lay", "co", "muon", "can", "cho", "mua", "nhe", "a", "nha", "nua", "ban", "mon", "loai", "hang",
             "do", "cua", "la", "thich", "an", "uong", "dung", "chua", "gi");
