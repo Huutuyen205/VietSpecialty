@@ -419,7 +419,7 @@ class BuyerOrdersAndAccountWebTest {
         assertNotNull(conv.getUser());
         assertEquals(u1.getId(), conv.getUser().getId());
 
-        // DEF-16: Owner retrieves history (200), guest gets 401, other user gets 403
+        // DEF-16: history: guest 401, người khác 403. BUG-01: gửi tin bằng khóa của người khác KHÔNG lỗi, được cấp khóa mới.
         mockMvc.perform(get("/api/chat/history").param("chatKey", chatKey))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false));
@@ -433,16 +433,16 @@ class BuyerOrdersAndAccountWebTest {
         mockMvc.perform(post("/api/chat")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"chatKey\":\"" + chatKey + "\",\"message\":\"xin chào\"}"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.success").value(false));
-
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.chatKey").value(org.hamcrest.Matchers.not(chatKey)));
         mockMvc.perform(post("/api/chat")
                         .with(user(d2))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"chatKey\":\"" + chatKey + "\",\"message\":\"xin chào\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.success").value(false));
-
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.chatKey").value(org.hamcrest.Matchers.not(chatKey)));
         MvcResult histRes = mockMvc.perform(get("/api/chat/history")
                         .with(user(d1))
                         .param("chatKey", chatKey))

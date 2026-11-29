@@ -50,31 +50,30 @@ public class ChatServiceImpl implements ChatService {
     @Transactional
     public ChatResponse sendMessage(Long userId, ChatRequest request) {
         String msg = request.message().trim();
-        String chatKey = (request.chatKey() != null && !request.chatKey().isBlank())
+        String requestedKey = (request.chatKey() != null && !request.chatKey().isBlank())
                 ? request.chatKey().trim()
                 : UUID.randomUUID().toString();
 
         User user = userId != null ? userRepository.findById(userId).orElse(null) : null;
 
-        // 1. Lấy hoặc tạo ChatConversation
-        ChatConversation conversation = chatConversationRepository.findByChatKey(chatKey)
-                .orElseGet(() -> {
-                    ChatConversation c = ChatConversation.builder()
-                            .chatKey(chatKey)
-                            .user(user)
-                            .lastMessageAt(LocalDateTime.now())
-                            .build();
-                    return chatConversationRepository.save(c);
-                });
-
-        if (conversation.getUser() != null) {
-            if (userId == null) {
-                throw new BusinessException(ErrorCode.UNAUTHORIZED, "Vui lòng đăng nhập để tiếp tục cuộc trò chuyện này");
-            }
-            if (!conversation.getUser().getId().equals(userId)) {
-                throw new BusinessException(ErrorCode.ACCESS_DENIED, "Bạn không có quyền truy cập cuộc trò chuyện này");
-            }
-        } else if (user != null) {
+        // 1. Lấy hoặc tạo ChatConversation. Nếu khóa hội thoại thuộc người khác (hoặc của tài khoản
+        //    đã đăng nhập mà người gọi là khách), KHÔNG dùng lại và KHÔNG lộ lịch sử: cấp hội thoại mới.
+        ChatConversation existing = chatConversationRepository.findByChatKey(requestedKey).orElse(null);
+        String chatKey = requestedKey;
+        if (existing != null && existing.getUser() != null
+                && (userId == null || !existing.getUser().getId().equals(userId))) {
+            log.info("chatKey không thuộc phiên hiện tại (userId={}), cấp hội thoại mới", userId);
+            chatKey = "chat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+            existing = null;
+        }
+        final String resolvedKey = chatKey;
+        ChatConversation conversation = existing != null ? existing
+                : chatConversationRepository.save(ChatConversation.builder()
+                        .chatKey(resolvedKey)
+                        .user(user)
+                        .lastMessageAt(LocalDateTime.now())
+                        .build());
+        if (conversation.getUser() == null && user != null) {
             conversation.setUser(user);
         }
 

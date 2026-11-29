@@ -1,4 +1,4 @@
-<div th:fragment="chatWidget" id="chatbot-container" class="fixed bottom-6 right-6 z-50">
+<div th:fragment="chatWidget" id="chatbot-container" th:attr="data-chat-owner=${#authorization.expression('isAuthenticated()') ? #authentication.name : ''}" class="fixed bottom-6 right-6 z-50">
     <!-- Nút bật/tắt Chatbot -->
     <button id="chatbot-toggle-btn"
             type="button"
@@ -169,6 +169,14 @@
             }
 
             // Đảm bảo chatKey duy nhất cho mỗi phiên
+            // Khóa chat gắn với chủ phiên (khách = rỗng). Đổi tài khoản / đăng xuất => cấp khóa mới.
+            const chatOwner = (document.getElementById('chatbot-container').dataset.chatOwner || '');
+            try {
+                if (window.localStorage.getItem('vs_chat_owner') !== chatOwner) {
+                    window.localStorage.removeItem('vs_chat_key');
+                    window.localStorage.setItem('vs_chat_owner', chatOwner);
+                }
+            } catch (e) {}
             let chatKey = window.localStorage.getItem('vs_chat_key');
             if (!chatKey) {
                 chatKey = generateChatKey();
@@ -333,6 +341,12 @@
                         method: 'GET',
                         headers: { 'Accept': 'application/json' }
                     });
+                    if (resp.status === 401 || resp.status === 403) {
+                        // Khóa chat thuộc phiên khác: bỏ khóa cũ, dùng khóa mới
+                        chatKey = generateChatKey();
+                        window.localStorage.setItem('vs_chat_key', chatKey);
+                        return;
+                    }
                     if (!resp.ok) return;
                     const apiRes = await resp.json();
                     if (apiRes.success && Array.isArray(apiRes.data) && apiRes.data.length > 0) {
