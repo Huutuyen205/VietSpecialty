@@ -71,6 +71,10 @@ public class ChatGuardrails {
         if (unavailable.isPresent()) {
             return unavailable;
         }
+        Optional<Result> constrained = constraintAdvice(message, norm, allProducts);
+        if (constrained.isPresent()) {
+            return constrained;
+        }
         Optional<Result> math = trivialArithmetic(norm);
         if (math.isPresent()) {
             return math;
@@ -144,6 +148,132 @@ public class ChatGuardrails {
                     + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.");
         }
         return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
+    }
+
+    private static final Set<String> NEGATION_HEADS = Set.of("khong", "ko", "dung", "tranh", "tru", "bo");
+    private static final Set<String> NEGATION_FILLERS = Set.of(
+            "lay", "co", "muon", "can", "cho", "mua", "nhe", "a", "nha", "nua", "ban", "mon", "loai", "hang",
+            "do", "cua", "la", "thich", "an", "uong", "dung", "chua", "gi");
+    /** Danh mục "mặn" lấy từ dữ liệu master (slug), không hard-code theo tên sản phẩm. */
+    private static final Set<String> SAVORY_CATEGORY_SLUGS = Set.of("mam-gia-vi", "hai-san-kho", "thit-che-bien");
+
+    private static boolean hasWord(String normText, String word) {
+        return (" " + normText + " ").contains(" " + word + " ");
+    }
+
+    private static Set<String> nameWords(Product p) {
+        return new HashSet<>(Arrays.asList(VietnameseTextUtils.normalizeSearchText(p.getName()).split("\\s+")));
+    }
+
+    /**
+     * Ràng buộc người dùng nêu rõ: loại trừ ("không trà", "không mắm"), món mặn, ngân sách ("dưới 100k").
+     * Chỉ gợi ý sản phẩm THỎA TẤT CẢ điều kiện; nếu không có thì nói thẳng là không có và nêu món gần nhất,
+     * ghi rõ món đó vi phạm điều kiện nào (thay vì gợi ý ngầm các món sai yêu cầu).
+     */
+    Optional<Result> constraintAdvice(String original, String norm, List<Product> allProducts) {
+        if (allProducts == null || allProducts.isEmpty()) {
+            return Optional.empty();
+        }
+        VietSpecialtyRagEngine.BudgetFilter budget = ragEngine.extractBudgetFilter(original);
+
+        // Từ vựng của catalog: chỉ coi là loại trừ nếu từ đó thật sự xuất hiện trong tên sản phẩm
+        Set<String> vocab = new HashSet<>();
+        for (Product p : allProducts) {
+            vocab.addAll(nameWords(p));
+        }
+
+        List<List<String>> exclusions = new ArrayList<>();
+        for (String segment : norm.split("[,;]|\\s+va\\s+|\\s+nhung\\s+|\\s+ma\\s+")) {
+            String[] tokens = segment.trim().split("\\s+");
+            if (tokens.length < 2 || !NEGATION_HEADS.contains(tokens[0])) {
+                continue;
+            }
+            if (ragEngine.extractBudgetFilter(segment).hasConstraint()) {
+                continue;
+            }
+            List<String> term = new ArrayList<>();
+            for (int i = 1; i < tokens.length; i++) {
+                if (!NEGATION_FILLERS.contains(tokens[i]) && tokens[i].length() >= 2) {
+                    term.add(tokens[i]);
+                }
+            }
+            if (!term.isEmpty() && vocab.containsAll(term)) {
+                exclusions.add(term);
+            }
+        }
+
+        boolean accents = !VietnameseTextUtils.removeAccents(original).equals(original.toLowerCase());
+        boolean wantSavory = original.toLowerCase().contains("mặn") || (!accents && hasWord(norm, "man"));
+
+        boolean triggered = !exclusions.isEmpty() || (wantSavory && budget.hasConstraint());
+        if (!triggered) {
+            return Optional.empty();
+        }
+
+        List<Product> strict = new ArrayList<>();
+        List<Product> nearMissBudget = new ArrayList<>();
+        for (Product p : allProducts) {
+            String name = " " + VietnameseTextUtils.normalizeSearchText(p.getName()) + " ";
+            boolean excluded = exclusions.stream().anyMatch(t -> name.contains(" " + String.join(" ", t) + " "));
+            if (excluded) {
+                continue;
+            }
+            if (wantSavory && !(p.getCategory() != null && SAVORY_CATEGORY_SLUGS.contains(p.getCategory().getSlug()))) {
+                continue;
+            }
+            if (budget.hasConstraint() && !budget.matches(p.getPrice())) {
+                nearMissBudget.add(p);
+                continue;
+            }
+            strict.add(p);
+        }
+        Comparator<Product> byQuality = Comparator
+                .comparing((Product p) -> p.getOcopRating() != null ? p.getOcopRating() : 0).reversed()
+                .thenComparing(Product::getPrice);
+        strict.sort(byQuality);
+
+        List<String> labels = new ArrayList<>();
+        if (wantSavory) {
+            labels.add("món mặn");
+        }
+        if (budget.maxPrice() != null) {
+            labels.add("dưới " + com.vietspecialty.util.MoneyUtils.formatVnd(budget.maxPrice()));
+        }
+        for (List<String> t : exclusions) {
+            labels.add("không " + String.join(" ", t));
+        }
+        String criteria = String.join(", ", labels);
+
+        StringBuilder sb = new StringBuilder();
+        if (!strict.isEmpty()) {
+            List<Product> top = strict.stream().limit(3).toList();
+            sb.append("Dạ, theo yêu cầu của bạn (").append(criteria).append("), mình chọn được:\n");
+            appendProductLines(sb, top);
+            sb.append("\nBạn muốn mình nói rõ hơn về món nào ạ?");
+            return Optional.of(new Result(sb.toString(), ChatIntent.PRODUCT_ADVICE, top));
+        }
+        sb.append("Dạ, hiện trên sàn **không có món nào thỏa đủ** các điều kiện của bạn (").append(criteria)
+                .append("), và mình sẽ không gợi ý món sai yêu cầu ạ.");
+        List<Product> nearest = nearMissBudget.stream().sorted(Comparator.comparing(Product::getPrice)).limit(2).toList();
+        if (!nearest.isEmpty()) {
+            sb.append("\n\nMón gần nhất, **chỉ vượt ngân sách** (vẫn đúng các điều kiện còn lại):\n");
+            appendProductLines(sb, nearest);
+            sb.append("\nBạn có thể nới ngân sách hoặc bỏ bớt điều kiện để mình lọc lại nhé!");
+        } else {
+            sb.append(" Bạn có thể bỏ bớt điều kiện để mình lọc lại nhé!");
+        }
+        return Optional.of(new Result(sb.toString(), ChatIntent.PRODUCT_ADVICE, nearest));
+    }
+
+    private void appendProductLines(StringBuilder sb, List<Product> products) {
+        for (Product p : products) {
+            sb.append("● **").append(p.getName()).append("** — ")
+                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
+            if (p.getProvince() != null) {
+                sb.append(" (").append(p.getProvince().getName()).append(")");
+            }
+            sb.append("\n");
+        }
     }
 
     private static final Set<String> ASK_QUALIFIERS = Set.of(

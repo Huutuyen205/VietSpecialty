@@ -69,6 +69,51 @@ class ChatAiRegressionTest {
         return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
     }
 
+    // ---------------------------------------------------------------- AI-02
+    private void constraintFixtures() {
+        product("Trà Thử Nghiệm AI", 110000, "tra-ca-phe");
+        product("Bánh Pía Thử Nghiệm AI", 95000, "banh-mut");
+        product("Mắm Tôm Thử Nghiệm AI", 90000, "mam-gia-vi");
+        product("Tôm Khô Thử Nghiệm AI", 80000, "hai-san-kho");
+        product("Muối Ớt Thử Nghiệm AI", 60000, "mam-gia-vi");
+        product("Thịt Trâu Thử Nghiệm AI", 250000, "thit-che-bien");
+    }
+
+    @ParameterizedTest(name = "AI-02 tuân thủ mọi điều kiện: \"{0}\"")
+    @ValueSource(strings = {
+            "Không trà, món mặn dưới 100k, không mắm",
+            "mình muốn món mặn dưới 100k, không lấy trà, không mắm nhé",
+            "khong tra, mon man duoi 100k, khong mam"})
+    void ai02_everyConstraintRespected(String msg) {
+        constraintFixtures();
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().startsWith("Dạ, theo yêu cầu của bạn"), r.reply());
+        assertFalse(r.suggestedProducts().isEmpty(), r.reply());
+        r.suggestedProducts().forEach(p -> {
+            assertTrue(p.price().longValue() <= 100000, "Vượt ngân sách: " + p.name() + " " + p.price());
+            String n = com.vietspecialty.util.VietnameseTextUtils.normalizeSearchText(p.name());
+            assertFalse((" " + n + " ").contains(" tra "), "Có trà: " + p.name());
+            assertFalse((" " + n + " ").contains(" mam "), "Có mắm: " + p.name());
+        });
+    }
+
+    @Test
+    @DisplayName("AI-02: không có món nào thỏa thì nói thẳng, không gợi ý món sai điều kiện")
+    void ai02_saysNoneWhenImpossible() {
+        constraintFixtures();
+        ChatResponse r = ask("món mặn dưới 1k, không trà");
+        assertTrue(r.reply().contains("không có món nào thỏa đủ"), r.reply());
+        r.suggestedProducts().forEach(p ->
+                assertFalse(p.name().toLowerCase().contains("trà"), "Món gần nhất vẫn phải không có trà: " + p.name()));
+    }
+
+    @ParameterizedTest(name = "AI-02 không chặn nhầm: \"{0}\"")
+    @ValueSource(strings = {"Tư vấn quà biếu sếp", "mình không biết nên mua gì", "quà tết không quá 500k"})
+    void ai02_ordinaryMessagesNotHijacked(String msg) {
+        constraintFixtures();
+        assertFalse(ask(msg).reply().startsWith("Dạ, theo yêu cầu của bạn"));
+    }
+
     // ---------------------------------------------------------------- AI-03
     @ParameterizedTest(name = "AI-03 không có hàng tươi: \"{0}\"")
     @ValueSource(strings = {
