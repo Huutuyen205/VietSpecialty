@@ -252,6 +252,7 @@ public class ChatServiceImpl implements ChatService {
         if (llmReply != null && !llmReply.isBlank()) {
             return llmReply;
         }
+        geminiClient.logFallback(geminiClient.isEnabled() ? "Gemini lỗi/không trả kết quả" : "chưa cấu hình khóa Gemini");
         return groundedReply;
     }
 

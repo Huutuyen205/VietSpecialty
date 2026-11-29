@@ -23,6 +23,8 @@ public class GeminiClient {
     private final AppProperties appProperties;
     private final ObjectMapper objectMapper;
 
+    private final java.util.concurrent.atomic.AtomicLong fallbackCount = new java.util.concurrent.atomic.AtomicLong();
+
     private static final List<String> FALLBACK_MODELS = List.of(
             "gemini-2.0-flash",
             "gemini-1.5-flash"
@@ -50,7 +52,7 @@ public class GeminiClient {
 
         String rawKey = appProperties.getAi().getGemini().getApiKey();
         if (!isValidGoogleAiStudioKey(rawKey)) {
-            log.debug("Gemini API key is missing or not a valid Google AI Studio key (must start with 'AIza'). Using local grounded reasoning engine.");
+            log.debug("Gemini API key missing/invalid; skip LLM call.");
             return null;
         }
         String apiKey = rawKey.trim();
@@ -99,6 +101,32 @@ public class GeminiClient {
         }
 
         return null;
+    }
+
+    /** LLM có thể được gọi hay không (có khóa Google AI Studio hợp lệ). */
+    public boolean isEnabled() {
+        return appProperties.getAi() != null && appProperties.getAi().getGemini() != null
+                && isValidGoogleAiStudioKey(appProperties.getAi().getGemini().getApiKey());
+    }
+
+    /** Ghi log mỗi lần chat phải dùng engine dự phòng (không có câu trả lời từ LLM). */
+    public void logFallback(String reason) {
+        long n = fallbackCount.incrementAndGet();
+        if (n == 1 || n % 50 == 0) {
+            log.warn("Chat đang dùng ENGINE DỰ PHÒNG theo từ khóa, không phải LLM (lý do: {}; llmEnabled={}; lần thứ {})",
+                    reason, isEnabled(), n);
+        } else {
+            log.info("Chat fallback (lý do: {}; llmEnabled={})", reason, isEnabled());
+        }
+    }
+
+    @jakarta.annotation.PostConstruct
+    void logMode() {
+        if (isEnabled()) {
+            log.info("Chat AI: Gemini được bật (model={})", appProperties.getAi().getGemini().getModel());
+        } else {
+            log.warn("Chat AI: GEMINI_API_KEY thiếu hoặc không hợp lệ -> mọi câu trả lời dùng engine dự phòng theo từ khóa");
+        }
     }
 
     public boolean isValidGoogleAiStudioKey(String apiKey) {
