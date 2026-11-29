@@ -123,9 +123,9 @@ public class OrderController {
     }
 
     @PostMapping("/{id}/refund-request")
-    @Transactional
     public Object requestRefund(
             @PathVariable Long id,
+            @RequestParam(value = "reason", required = false) String reason,
             @CurrentUser CustomUserDetails userDetails,
             @RequestHeader(value = "Accept", required = false) String acceptHeader,
             RedirectAttributes redirectAttributes
@@ -140,29 +140,23 @@ public class OrderController {
 
         Order order = orderRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
-
         if (!order.getUser().getId().equals(userDetails.getId())) {
             throw new BusinessException(ErrorCode.ACCESS_DENIED, "Bạn không có quyền thao tác trên đơn hàng này");
         }
 
-        boolean isEligible = order.getPaymentStatus() == OrderPaymentStatus.PAID
-                && (order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.CANCELLED);
-        if (!isEligible) {
-            String msg = "Chỉ có thể yêu cầu hoàn tiền cho đơn hàng đã thanh toán và đã giao hoặc đã hủy";
+        try {
+            orderService.requestRefund(id, userDetails.getId(), reason);
+        } catch (BusinessException ex) {
             if (isJson) {
-                return ResponseEntity.badRequest().body(ApiResponse.error(msg));
+                return ResponseEntity.badRequest().body(ApiResponse.error(ex.getMessage()));
             }
-            redirectAttributes.addFlashAttribute("errorMessage", msg);
+            redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
             return "redirect:/orders/" + order.getCode();
         }
-
-        order.setPaymentStatus(OrderPaymentStatus.REFUND_PENDING);
-        orderRepository.save(order);
 
         if (isJson) {
             return ResponseEntity.ok(ApiResponse.success("Đã gửi yêu cầu hoàn tiền cho Ban Quản Trị", null));
         }
-
         redirectAttributes.addFlashAttribute("successMessage", "Đã gửi yêu cầu hoàn tiền cho Ban Quản Trị sàn.");
         return "redirect:/orders/" + order.getCode();
     }

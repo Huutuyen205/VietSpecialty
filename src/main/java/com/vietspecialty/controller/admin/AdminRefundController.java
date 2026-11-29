@@ -68,7 +68,7 @@ public class AdminRefundController {
     ) {
         try {
             orderService.confirmRefund(orderId, adminDetails.getId());
-            redirectAttributes.addFlashAttribute("successMessage", "Đã xác nhận hoàn tiền đơn hàng thành công (REFUND_PENDING -> REFUNDED)!");
+            redirectAttributes.addFlashAttribute("successMessage", "Đã xác nhận hoàn tiền đơn hàng thành công!");
         } catch (BusinessException ex) {
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
         }

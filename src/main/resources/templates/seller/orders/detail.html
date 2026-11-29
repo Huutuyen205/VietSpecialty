@@ -74,7 +74,7 @@
                 </div>
                 <div class="flex justify-between">
                     <span class="text-ink-muted">Thanh toán:</span>
-                    <span class="font-bold" th:text="${order.paymentMethod + ' (' + (order.paymentStatus.name() == 'PAID' ? 'Đã thanh toán' : 'Thu tiền COD') + ')'}">VNPAY (Đã thanh toán)</span>
+                    <span class="font-bold" th:text="${order.paymentMethod + ' (' + (order.paymentStatus.name() == 'UNPAID' ? (order.paymentMethod.name() == 'COD' ? 'Thu tiền COD' : 'Chưa thanh toán') : order.paymentStatus.description) + ')'}">VNPAY (Đã thanh toán)</span>
                 </div>
             </div>
         </div>

@@ -672,6 +672,7 @@ class ComprehensiveMasterTestCasesE2ETest {
         mockMvc.perform(post("/orders/" + order1.getId() + "/refund-request")
                         .with(user(buyerDetails))
                         .with(csrf())
+                        .param("reason", "Hàng bị hư hỏng khi nhận")
                         .header("Accept", "application/json"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));

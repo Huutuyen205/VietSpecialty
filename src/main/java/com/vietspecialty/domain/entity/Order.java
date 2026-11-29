@@ -117,6 +117,12 @@ public class Order {
     @Column(name = "cancel_reason", length = 500)
     private String cancelReason;
 
+    @Column(name = "refund_reason", length = 500)
+    private String refundReason;
+
+    @Column(name = "refund_requested_at")
+    private LocalDateTime refundRequestedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "cancelled_by", columnDefinition = "ENUM('BUYER','SELLER','ADMIN','SYSTEM')")
     private ActorType cancelledBy;
@@ -176,7 +182,7 @@ public class Order {
     private List<OrderItem> items = new ArrayList<>();
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @OrderBy("createdAt DESC")
+    @OrderBy("createdAt DESC, id DESC")
     @Builder.Default
     private List<OrderStatusHistory> statusHistories = new ArrayList<>();
 

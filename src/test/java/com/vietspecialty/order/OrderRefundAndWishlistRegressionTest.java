@@ -439,7 +439,8 @@ class OrderRefundAndWishlistRegressionTest {
             // 1. Non-owner attacker still gets ACCESS_DENIED (400 error/500) before eligibility guard
             mockMvc.perform(post("/orders/" + unpaidCodOrder.getId() + "/refund-request")
                             .with(user(attackerDetails))
-                            .with(csrf()))
+                            .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận"))
                     .andExpect(status().isBadRequest())
                     .andExpect(view().name("error/500"));
 
@@ -447,13 +448,15 @@ class OrderRefundAndWishlistRegressionTest {
             mockMvc.perform(post("/orders/" + unpaidCodOrder.getId() + "/refund-request")
                             .with(user(buyerDetails))
                             .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận")
                             .header("Accept", "application/json"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.success").value(false));
 
             mockMvc.perform(post("/orders/" + unpaidCodOrder.getId() + "/refund-request")
                             .with(user(buyerDetails))
-                            .with(csrf()))
+                            .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận"))
                     .andExpect(status().is3xxRedirection())
                     .andExpect(redirectedUrl("/orders/" + unpaidCodOrder.getCode()))
                     .andExpect(flash().attributeExists("errorMessage"));
@@ -464,6 +467,7 @@ class OrderRefundAndWishlistRegressionTest {
             mockMvc.perform(post("/orders/" + paidActiveShipping.getId() + "/refund-request")
                             .with(user(buyerDetails))
                             .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận")
                             .header("Accept", "application/json"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.success").value(false));
@@ -474,6 +478,7 @@ class OrderRefundAndWishlistRegressionTest {
             mockMvc.perform(post("/orders/" + paidDelivered.getId() + "/refund-request")
                             .with(user(buyerDetails))
                             .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận")
                             .header("Accept", "application/json"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.success").value(true));
@@ -483,6 +488,7 @@ class OrderRefundAndWishlistRegressionTest {
             mockMvc.perform(post("/orders/" + paidDelivered.getId() + "/refund-request")
                             .with(user(buyerDetails))
                             .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận")
                             .header("Accept", "application/json"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.success").value(false));
@@ -491,6 +497,7 @@ class OrderRefundAndWishlistRegressionTest {
             mockMvc.perform(post("/orders/" + paidCancelled.getId() + "/refund-request")
                             .with(user(buyerDetails))
                             .with(csrf())
+                            .param("reason", "Hàng bị hư hỏng khi nhận")
                             .header("Accept", "application/json"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.success").value(true));

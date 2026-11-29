@@ -694,6 +694,8 @@ public class OrderServiceImpl implements OrderService {
             order.setCancelledBy(actorType);
             if (order.getPaymentStatus() == OrderPaymentStatus.PAID) {
                 order.setPaymentStatus(OrderPaymentStatus.REFUND_PENDING);
+                order.setRefundReason(cancelReason != null && !cancelReason.isBlank() ? "Hủy đơn: " + cancelReason.trim() : "Đơn hàng hủy sau khi thanh toán");
+                order.setRefundRequestedAt(now);
             }
 
             List<OrderItem> items = order.getItems();
@@ -832,6 +834,60 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional
+    public void requestRefund(Long orderId, Long userId, String reason) {
+        String cleaned = reason == null ? "" : reason.trim();
+        if (cleaned.length() < 5) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Vui lòng nhập lý do hoàn tiền (ít nhất 5 ký tự)");
+        }
+        if (cleaned.length() > 500) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Lý do hoàn tiền tối đa 500 ký tự");
+        }
+
+        // Khóa dòng đơn hàng: hai cú bấm đồng thời chỉ có một yêu cầu được ghi
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+
+        if (!order.getUser().getId().equals(userId)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED, "Bạn không có quyền thao tác trên đơn hàng này");
+        }
+        if (order.getPaymentStatus() == OrderPaymentStatus.REFUND_PENDING || order.getPaymentStatus() == OrderPaymentStatus.REFUNDED) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Đơn hàng này đã có yêu cầu hoàn tiền");
+        }
+        boolean eligible = order.getPaymentStatus() == OrderPaymentStatus.PAID
+                && (order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.CANCELLED);
+        if (!eligible) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Chỉ có thể yêu cầu hoàn tiền cho đơn hàng đã thanh toán và đã giao hoặc đã hủy");
+        }
+
+        order.setPaymentStatus(OrderPaymentStatus.REFUND_PENDING);
+        order.setRefundReason(cleaned);
+        order.setRefundRequestedAt(LocalDateTime.now());
+        orderRepository.save(order);
+
+        orderStatusHistoryRepository.save(OrderStatusHistory.builder()
+                .order(order)
+                .fromStatus(order.getStatus())
+                .toStatus(order.getStatus())
+                .actorType(ActorType.BUYER)
+                .changedBy(order.getUser())
+                .note("Lý do: " + cleaned)
+                .eventType(com.vietspecialty.domain.enums.OrderEventType.REFUND_REQUESTED)
+                .build());
+
+        if (order.getShop() != null && order.getShop().getOwner() != null) {
+            notificationService.createNotification(
+                    order.getShop().getOwner(),
+                    "ORDER_REFUND_REQUESTED",
+                    "Khách yêu cầu hoàn tiền đơn #" + order.getCode(),
+                    "Lý do: " + cleaned + ". Ban quản trị sẽ xem xét; số tiền được tạm giữ khỏi doanh thu trong lúc chờ.",
+                    "/seller/orders/" + order.getCode());
+        }
+        log.info("Refund requested: orderId={}, code={}, userId={}", order.getId(), order.getCode(), userId);
+    }
+
+    @Override
+    @Transactional
     public void confirmRefund(Long orderId, Long adminId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
@@ -852,6 +908,7 @@ public class OrderServiceImpl implements OrderService {
                 .actorType(ActorType.ADMIN)
                 .changedBy(adminUser)
                 .note("Quản trị viên đã xác nhận hoàn tiền thành công cho đơn hàng")
+                .eventType(com.vietspecialty.domain.enums.OrderEventType.REFUND_CONFIRMED)
                 .build();
         orderStatusHistoryRepository.save(history);
 

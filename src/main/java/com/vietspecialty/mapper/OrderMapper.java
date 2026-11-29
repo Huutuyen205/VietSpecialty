@@ -82,6 +82,8 @@ public final class OrderMapper {
                             h.getToStatus().getDescription(),
                             h.getActorType(),
                             h.getNote(),
+                            h.getEventType(),
+                            h.getEventType() != null ? h.getEventType().getLabel() : h.getToStatus().getDescription(),
                             h.getCreatedAt()
                     ))
                     .toList();
@@ -128,7 +130,8 @@ public final class OrderMapper {
                 giftFee,
                 MoneyUtils.formatVnd(giftFee),
                 o.getGiftRecipientName(),
-                o.getGiftMessage()
+                o.getGiftMessage(),
+                o.getRefundReason()
         );
     }
 }

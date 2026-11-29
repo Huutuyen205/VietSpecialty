@@ -52,7 +52,8 @@ public record OrderDetailResponse(
         BigDecimal giftFee,
         String formattedGiftFee,
         String giftRecipientName,
-        String giftMessage
+        String giftMessage,
+        String refundReason
 ) {
     public OrderDetailResponse(
             Long id,
@@ -92,7 +93,7 @@ public record OrderDetailResponse(
                 totalAmount, formattedTotalAmount, paymentMethod, paymentStatus, status,
                 statusDescription, carrierName, trackingCode, note, cancelReason, cancelledBy,
                 confirmedAt, shippedAt, deliveredAt, cancelledAt, createdAt, items, histories,
-                false, null, null, null, null, BigDecimal.ZERO, "0₫", null, null);
+                false, null, null, null, null, BigDecimal.ZERO, "0₫", null, null, null);
     }
 
     public record OrderItemDetail(
@@ -113,6 +114,9 @@ public record OrderDetailResponse(
             String toStatusDescription,
             ActorType actorType,
             String note,
+            com.vietspecialty.domain.enums.OrderEventType eventType,
+            /** Nhãn hiển thị: mốc hoàn tiền có nhãn riêng, các mốc khác là tên trạng thái. */
+            String label,
             LocalDateTime createdAt
     ) {}
 }

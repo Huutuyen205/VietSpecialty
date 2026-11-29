@@ -58,6 +58,10 @@ public class OrderStatusHistory {
     @Column(name = "note", length = 500)
     private String note;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "event_type", length = 30)
+    private com.vietspecialty.domain.enums.OrderEventType eventType;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

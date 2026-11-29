@@ -59,15 +59,15 @@
                         <td class="py-3.5 px-4 font-extrabold text-rose-700"
                             th:text="${#numbers.formatDecimal(ord.totalAmount, 0, 'POINT', 0, 'COMMA') + '₫'}">350.000đ</td>
                         <td class="py-3.5 px-4 text-stone-600"
-                            th:text="${ord.cancelReason != null ? ord.cancelReason : 'Đơn hàng hủy sau khi thanh toán'}">Hủy đơn</td>
+                            th:text="${ord.refundReason != null ? ord.refundReason : (ord.cancelReason != null ? ord.cancelReason : 'Không ghi lý do (yêu cầu gửi trước khi hệ thống bắt buộc nhập lý do)')}">Lý do</td>
                         <td class="py-3.5 px-4">
                             <span th:if="${ord.paymentStatus.name() == 'REFUND_PENDING'}"
                                   class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                                Chờ hoàn tiền (REFUND_PENDING)
+                                Chờ hoàn tiền
                             </span>
                             <span th:if="${ord.paymentStatus.name() == 'REFUNDED'}"
                                   class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                Đã hoàn tiền (REFUNDED)
+                                Đã hoàn tiền
                             </span>
                         </td>
                         <td class="py-3.5 px-4 text-right">

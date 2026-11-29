@@ -44,6 +44,9 @@ public interface OrderService {
 
     void confirmRefund(Long orderId, Long adminId);
 
+    /** Người mua gửi yêu cầu hoàn tiền: bắt buộc có lý do, chặn gửi trùng, ghi mốc riêng trong hành trình đơn. */
+    void requestRefund(Long orderId, Long userId, String reason);
+
     void expireUnpaidOrderGroups();
 
     void autoDeliverOrders();
