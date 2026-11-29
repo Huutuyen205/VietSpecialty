@@ -19,6 +19,10 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
 
     boolean existsByOrderItemId(Long orderItemId);
 
+    /** Id các dòng đơn hàng đã được đánh giá (mọi trạng thái, vì mỗi dòng chỉ được đánh giá một lần). */
+    @Query("SELECT r.orderItem.id FROM Review r WHERE r.orderItem.id IN :ids")
+    java.util.List<Long> findReviewedOrderItemIds(@Param("ids") java.util.Collection<Long> ids);
+
     @EntityGraph(attributePaths = {"user"})
     Page<Review> findByProductIdAndStatus(Long productId, ReviewStatus status, Pageable pageable);
 

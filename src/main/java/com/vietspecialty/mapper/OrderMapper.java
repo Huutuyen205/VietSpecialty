@@ -51,6 +51,10 @@ public final class OrderMapper {
     }
 
     public static OrderDetailResponse toDetail(Order o) {
+        return toDetail(o, java.util.Set.of());
+    }
+
+    public static OrderDetailResponse toDetail(Order o, java.util.Set<Long> reviewedItemIds) {
         if (o == null) return null;
 
         List<OrderDetailResponse.OrderItemDetail> itemDetails = o.getItems() == null
@@ -65,7 +69,7 @@ public final class OrderMapper {
                             item.getUnitPrice(),
                             item.getQuantity(),
                             item.getLineTotal(),
-                            false // hasReviewed được cập nhật ở service
+                            reviewedItemIds.contains(item.getId())
                     ))
                     .toList();
 

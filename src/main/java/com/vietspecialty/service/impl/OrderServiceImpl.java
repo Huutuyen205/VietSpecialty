@@ -42,6 +42,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderGroupRepository orderGroupRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final com.vietspecialty.repository.ReviewRepository reviewRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final PaymentRepository paymentRepository;
     private final ProductRepository productRepository;
@@ -498,7 +499,7 @@ public class OrderServiceImpl implements OrderService {
         List<OrderGroupSummaryResponse.OrderSummaryItem> orderInfos = orders.stream()
                 .map(o -> new OrderGroupSummaryResponse.OrderSummaryItem(
                         o.getId(), o.getCode(), o.getShop().getName(), o.getTotalAmount(),
-                        MoneyUtils.formatVnd(o.getTotalAmount()), o.getStatus().name()
+                        MoneyUtils.formatVnd(o.getTotalAmount()), o.getStatus().name(), o.getStatus().getDescription()
                 ))
                 .toList();
 
@@ -510,11 +511,20 @@ public class OrderServiceImpl implements OrderService {
         );
     }
 
+    /** Các dòng đơn hàng đã có đánh giá, để ẩn nút "Đánh giá" (BUG-19). */
+    private java.util.Set<Long> reviewedItemIds(Order order) {
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            return java.util.Set.of();
+        }
+        List<Long> ids = order.getItems().stream().map(OrderItem::getId).toList();
+        return new java.util.HashSet<>(reviewRepository.findReviewedOrderItemIds(ids));
+    }
+
     @Override
     public OrderDetailResponse getOrderDetail(String orderCode, Long userId) {
         Order order = orderRepository.findByCodeAndUserId(orderCode, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
-        return OrderMapper.toDetail(order);
+        return OrderMapper.toDetail(order, reviewedItemIds(order));
     }
 
     @Override
@@ -555,6 +565,15 @@ public class OrderServiceImpl implements OrderService {
         }
 
         changeOrderStatus(orderId, OrderStatus.CANCELLED, ActorType.BUYER, userId, "Khách hàng hủy đơn", reason);
+    }
+
+    /** Ghi chú hành trình đơn: khi hủy thì kèm lý do khách/người bán đã chọn (cột note tối đa 500 ký tự). */
+    private static String withCancelReason(OrderStatus newStatus, String note, String cancelReason) {
+        if (newStatus != OrderStatus.CANCELLED || cancelReason == null || cancelReason.isBlank()) {
+            return note;
+        }
+        String merged = (note != null && !note.isBlank() ? note + " — " : "") + "Lý do: " + cancelReason.trim();
+        return merged.length() > 500 ? merged.substring(0, 500) : merged;
     }
 
     @Override
@@ -633,6 +652,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public void changeOrderStatus(Long orderId, OrderStatus newStatus, ActorType actorType, Long actorId, String note, String cancelReason) {
+        // (lý do hủy được ghép vào ghi chú hành trình đơn qua withCancelReason)
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
@@ -745,7 +765,7 @@ public class OrderServiceImpl implements OrderService {
                 .toStatus(newStatus)
                 .actorType(actorType)
                 .changedBy(actorUser)
-                .note(note)
+                .note(withCancelReason(newStatus, note, cancelReason))
                 .build();
         orderStatusHistoryRepository.save(history);
 
