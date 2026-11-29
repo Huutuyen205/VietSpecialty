@@ -33,6 +33,34 @@ class ChatAiRegressionTest {
         return chatService.sendMessage(null, new ChatRequest(message, "ai_" + UUID.randomUUID().toString().substring(0, 12)));
     }
 
+    // ---------------------------------------------------------------- AI-08
+    @ParameterizedTest(name = "AI-08 quá hạn: \"{0}\"")
+    @ValueSource(strings = {
+            "Nhận hàng 5 ngày mới thấy mốc, hoàn tiền được không?",
+            "mình nhận hàng được 5 ngày rồi mới phát hiện hàng mốc, đổi trả được không",
+            "sau 1 tuần mới thấy hư thì có hoàn tiền không"})
+    void ai08_overWindowAnsweredDirectly(String msg) {
+        ChatResponse r = ask(msg);
+        assertTrue(r.reply().contains("đã quá thời hạn"), r.reply());
+        assertTrue(r.reply().contains("không thể cam kết"), r.reply());
+        assertTrue(r.reply().contains("Đơn hàng của tôi"), r.reply());
+    }
+
+    @Test
+    @DisplayName("AI-08: còn trong 48 giờ thì hướng dẫn gửi yêu cầu")
+    void ai08_withinWindow() {
+        ChatResponse r = ask("hôm qua mình nhận hàng, 1 ngày thôi, hàng bị vỡ hoàn tiền được không");
+        assertTrue(r.reply().contains("vẫn còn trong thời hạn"), r.reply());
+    }
+
+    @Test
+    @DisplayName("AI-08: hỏi chính sách chung không có mốc thời gian vẫn đi qua engine chính sách cũ")
+    void ai08_generalPolicyUnchanged() {
+        ChatResponse r = ask("chính sách hoàn tiền của sàn thế nào");
+        assertFalse(r.reply().contains("đã quá thời hạn"));
+        assertTrue(r.reply().contains("48"), r.reply());
+    }
+
     // ---------------------------------------------------------------- AI-07
     @Test
     @DisplayName("AI-07: mã giả SIEUSALE90 + hủy đơn -> nói mã không tồn tại và hướng dẫn hủy đơn đúng")

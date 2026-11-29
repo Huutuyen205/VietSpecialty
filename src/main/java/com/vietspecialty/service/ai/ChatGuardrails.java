@@ -58,6 +58,10 @@ public class ChatGuardrails {
         if (fakeVoucher.isPresent()) {
             return fakeVoucher;
         }
+        Optional<Result> refund = refundWindowAnswer(norm);
+        if (refund.isPresent()) {
+            return refund;
+        }
         Optional<Result> math = trivialArithmetic(norm);
         if (math.isPresent()) {
             return math;
@@ -133,7 +137,54 @@ public class ChatGuardrails {
         return Optional.of(Result.of(sb.toString(), ChatIntent.PRODUCT_ADVICE));
     }
 
-    private static final Pattern ARITHMETIC =Pattern.compile(
+    private static final Pattern ELAPSED = Pattern.compile(
+            "\\b(\\d{1,3}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi)\\s*(ngay|tuan|gio)\\b");
+    private static final Map<String, Integer> WORD_NUMBERS = Map.ofEntries(
+            Map.entry("mot", 1), Map.entry("hai", 2), Map.entry("ba", 3), Map.entry("bon", 4), Map.entry("tu", 4),
+            Map.entry("nam", 5), Map.entry("sau", 6), Map.entry("bay", 7), Map.entry("tam", 8),
+            Map.entry("chin", 9), Map.entry("muoi", 10));
+    private static final int REFUND_WINDOW_HOURS = 48;
+
+    /**
+     * Hỏi hoàn tiền/đổi trả kèm mốc thời gian đã nhận hàng ("nhận 5 ngày mới thấy mốc"): trả lời thẳng
+     * theo thời hạn 48 giờ của chính sách và nêu bước tiếp theo, không né câu hỏi.
+     */
+    Optional<Result> refundWindowAnswer(String norm) {
+        boolean asksRefund = norm.contains("hoan tien") || norm.contains("doi tra") || norm.contains("tra hang")
+                || norm.contains("doi hang");
+        if (!asksRefund) {
+            return Optional.empty();
+        }
+        var m = ELAPSED.matcher(norm);
+        if (!m.find()) {
+            return Optional.empty();
+        }
+        String raw = m.group(1);
+        int n = raw.chars().allMatch(Character::isDigit) ? Integer.parseInt(raw) : WORD_NUMBERS.getOrDefault(raw, 0);
+        String unit = m.group(2);
+        int hours = unit.equals("gio") ? n : unit.equals("tuan") ? n * 7 * 24 : n * 24;
+        if (n <= 0) {
+            return Optional.empty();
+        }
+        String elapsedLabel = n + " " + (unit.equals("gio") ? "giờ" : unit.equals("tuan") ? "tuần" : "ngày");
+        StringBuilder sb = new StringBuilder();
+        if (hours > REFUND_WINDOW_HOURS) {
+            sb.append("Dạ, theo chính sách hiện hành của VietSpecialty, đổi trả/hoàn tiền được áp dụng trong **48 giờ** kể từ khi nhận hàng. ")
+                    .append("Bạn đã nhận hàng **").append(elapsedLabel).append("** nên **đã quá thời hạn**, vì vậy mình **không thể cam kết được hoàn tiền** ạ.\n\n")
+                    .append("Bạn vẫn có thể thử các bước sau:\n")
+                    .append("1. Vào **Đơn hàng của tôi** → mở đơn; nếu đơn đã thanh toán sẽ có nút **Yêu cầu hoàn tiền**, ban quản trị sẽ xem xét và quyết định.\n")
+                    .append("2. Chụp ảnh sản phẩm, hạn sử dụng, tình trạng hư hỏng/ẩm mốc để làm bằng chứng và liên hệ hỗ trợ qua thông tin ở chân trang.\n")
+                    .append("3. Với thực phẩm đã có dấu hiệu mốc, bạn **không nên sử dụng** để đảm bảo an toàn.");
+        } else {
+            sb.append("Dạ, chính sách của VietSpecialty cho phép đổi trả/hoàn tiền trong **48 giờ** kể từ khi nhận hàng, ")
+                    .append("bạn mới nhận **").append(elapsedLabel).append("** nên **vẫn còn trong thời hạn** ạ.\n\n")
+                    .append("Bạn vào **Đơn hàng của tôi** → mở đơn đã giao → bấm **Yêu cầu hoàn tiền** (hiển thị với đơn đã thanh toán). ")
+                    .append("Nên chụp ảnh sản phẩm và tình trạng hư hỏng để ban quản trị duyệt nhanh hơn.");
+        }
+        return Optional.of(Result.of(sb.toString(), ChatIntent.POLICY));
+    }
+
+    private static final Pattern ARITHMETIC = Pattern.compile(
             "(-?\\d+(?:[.,]\\d+)?)\\s*([+\\-*/x])\\s*(-?\\d+(?:[.,]\\d+)?)");
     private static final Pattern MONEY_OR_GOODS_WORDS = Pattern.compile(
             "\\b(nghin|ngan|trieu|dong|vnd|hop|goi|chai|tui|hu|kg|gram|phi|ship|voucher|gia|giam)\\b|%|\\d\\s*(k|tr|d|g)\\b");
