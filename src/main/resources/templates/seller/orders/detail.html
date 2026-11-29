@@ -132,12 +132,12 @@
                 <div class="flex-1 min-w-0">
                     <h4 class="text-sm font-bold text-ink" th:text="${item.productName}">Chè Tân Cương Đinh Thượng Hạng</h4>
                     <div class="text-xs text-ink-muted mt-1">
-                        Đơn giá: <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(item.unitPrice, 0, 'COMMA', 0, 'POINT') + '₫/' + item.unit}">185.000₫/Hộp</span>
+                        Đơn giá: <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(item.unitPrice, 0, 'POINT', 0, 'COMMA') + '₫/' + item.unit}">185.000₫/Hộp</span>
                         &nbsp;&bull;&nbsp; Số lượng: <span class="font-bold text-primary-700 text-sm" th:text="${item.quantity}">2</span>
                     </div>
                 </div>
                 <div class="text-right">
-                    <div class="text-sm font-extrabold text-ink" th:text="${#numbers.formatDecimal(item.lineTotal, 0, 'COMMA', 0, 'POINT') + '₫'}">370.000₫</div>
+                    <div class="text-sm font-extrabold text-ink" th:text="${#numbers.formatDecimal(item.lineTotal, 0, 'POINT', 0, 'COMMA') + '₫'}">370.000₫</div>
                 </div>
             </div>
         </div>
@@ -149,11 +149,11 @@
         <div class="space-y-2 text-xs pt-1">
             <div class="flex justify-between">
                 <span class="text-ink-muted">Tiền hàng:</span>
-                <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(order.itemsSubtotal, 0, 'COMMA', 0, 'POINT') + '₫'}">370.000₫</span>
+                <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(order.itemsSubtotal, 0, 'POINT', 0, 'COMMA') + '₫'}">370.000₫</span>
             </div>
             <div class="flex justify-between">
                 <span class="text-ink-muted">Phí vận chuyển khách trả:</span>
-                <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(order.shippingFee, 0, 'COMMA', 0, 'POINT') + '₫'}">25.000₫</span>
+                <span class="font-semibold text-ink" th:text="${#numbers.formatDecimal(order.shippingFee, 0, 'POINT', 0, 'COMMA') + '₫'}">25.000₫</span>
             </div>
             <div class="flex justify-between" th:if="${order.isGift and order.giftFee != null and order.giftFee.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
                 <span class="text-ink-muted">Phí gói quà khách trả:</span>
@@ -161,11 +161,11 @@
             </div>
             <div class="flex justify-between text-danger" th:if="${order.shopDiscount != null and order.shopDiscount > 0}">
                 <span>Giảm giá từ shop (Voucher gian hàng):</span>
-                <span th:text="${'-' + #numbers.formatDecimal(order.shopDiscount, 0, 'COMMA', 0, 'POINT') + '₫'}">-15.000₫</span>
+                <span th:text="${'-' + #numbers.formatDecimal(order.shopDiscount, 0, 'POINT', 0, 'COMMA') + '₫'}">-15.000₫</span>
             </div>
             <div class="flex justify-between text-success" th:if="${order.platformDiscount != null and order.platformDiscount > 0}">
                 <span>Trợ giá từ sàn VietSpecialty:</span>
-                <span th:text="${'+' + #numbers.formatDecimal(order.platformDiscount, 0, 'COMMA', 0, 'POINT') + '₫'}">+20.000₫</span>
+                <span th:text="${'+' + #numbers.formatDecimal(order.platformDiscount, 0, 'POINT', 0, 'COMMA') + '₫'}">+20.000₫</span>
             </div>
             <div class="flex justify-between text-base font-extrabold text-ink pt-3 border-t border-line">
                 <span>Khách thanh toán:</span>

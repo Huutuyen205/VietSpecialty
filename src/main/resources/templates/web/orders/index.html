@@ -74,8 +74,8 @@
                         </div>
                     </div>
                     <div class="text-right">
-                        <div class="text-xs font-bold text-ink" th:text="${#numbers.formatDecimal(item.lineTotal, 0, 'COMMA', 0, 'POINT') + '₫'}">370.000₫</div>
-                        <div class="text-[11px] text-ink-muted" th:text="${#numbers.formatDecimal(item.unitPrice, 0, 'COMMA', 0, 'POINT') + '₫/' + item.unit}">185.000₫/Hộp</div>
+                        <div class="text-xs font-bold text-ink" th:text="${#numbers.formatDecimal(item.lineTotal, 0, 'POINT', 0, 'COMMA') + '₫'}">370.000₫</div>
+                        <div class="text-[11px] text-ink-muted" th:text="${#numbers.formatDecimal(item.unitPrice, 0, 'POINT', 0, 'COMMA') + '₫/' + item.unit}">185.000₫/Hộp</div>
                     </div>
                 </div>
             </div>

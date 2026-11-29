@@ -52,7 +52,7 @@
                             <div class="text-[11px] text-stone-500 mt-0.5" th:text="${v.name}">Giảm 10% đặc sản trà</div>
                         </td>
                         <td class="py-3.5 px-4 font-bold text-primary-700" th:text="${v.formattedDiscountValue}">10%</td>
-                        <td class="py-3.5 px-4 font-medium" th:text="${#numbers.formatDecimal(v.minOrderValue, 0, 'COMMA', 0, 'POINT') + 'đ'}">200.000đ</td>
+                        <td class="py-3.5 px-4 font-medium" th:text="${#numbers.formatDecimal(v.minOrderValue, 0, 'POINT', 0, 'COMMA') + '₫'}">200.000đ</td>
                         <td class="py-3.5 px-4">
                             <span th:text="${v.usedCount} + ' / ' + (${v.usageLimit != null ? v.usageLimit : '∞'})">0 / 50</span>
                         </td>

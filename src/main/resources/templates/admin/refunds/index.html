@@ -57,7 +57,7 @@
                         </td>
                         <td class="py-3.5 px-4 font-medium" th:text="${ord.shop != null ? ord.shop.name : 'Gian hàng'}">HTX Trà</td>
                         <td class="py-3.5 px-4 font-extrabold text-rose-700"
-                            th:text="${#numbers.formatDecimal(ord.totalAmount, 0, 'COMMA', 0, 'POINT') + 'đ'}">350.000đ</td>
+                            th:text="${#numbers.formatDecimal(ord.totalAmount, 0, 'POINT', 0, 'COMMA') + '₫'}">350.000đ</td>
                         <td class="py-3.5 px-4 text-stone-600"
                             th:text="${ord.cancelReason != null ? ord.cancelReason : 'Đơn hàng hủy sau khi thanh toán'}">Hủy đơn</td>
                         <td class="py-3.5 px-4">

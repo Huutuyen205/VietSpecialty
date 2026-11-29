@@ -30,8 +30,8 @@
                 <span>Doanh số toàn sàn</span>
                 <i data-lucide="coins" class="w-4 h-4 text-emerald-600"></i>
             </div>
-            <div class="text-xl font-bold text-emerald-700" th:text="${#numbers.formatDecimal(stats.totalRevenue, 0, 'COMMA', 0, 'POINT') + 'đ'}">
-                0đ
+            <div class="text-xl font-bold text-emerald-700" th:text="${#numbers.formatDecimal(stats.totalRevenue, 0, 'POINT', 0, 'COMMA') + '₫'}">
+                0₫
             </div>
             <p class="text-[11px] text-stone-400">Doanh thu đơn đã giao thành công</p>
         </div>
@@ -103,7 +103,7 @@
                 <div th:each="reg : ${regionStats}" class="flex items-center justify-between">
                     <span class="font-semibold text-stone-700" th:text="${reg.label}">Miền Bắc</span>
                     <span class="font-bold text-emerald-700"
-                          th:text="${#numbers.formatDecimal(reg.revenue, 0, 'COMMA', 0, 'POINT') + 'đ'}">0đ</span>
+                          th:text="${#numbers.formatDecimal(reg.revenue, 0, 'POINT', 0, 'COMMA') + '₫'}">0đ</span>
                 </div>
             </div>
         </div>
@@ -213,7 +213,7 @@
                                     beginAtZero: true,
                                     ticks: {
                                         callback: function(value) {
-                                            return new Intl.NumberFormat('vi-VN').format(value) + 'đ';
+                                            return new Intl.NumberFormat('vi-VN').format(value) + '₫';
                                         }
                                     }
                                 }
@@ -222,7 +222,7 @@
                                 tooltip: {
                                     callbacks: {
                                         label: function(context) {
-                                            return 'Doanh thu: ' + new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(context.raw);
+                                            return 'Doanh thu: ' + new Intl.NumberFormat('vi-VN').format(context.raw) + '₫';
                                         }
                                     }
                                 }
