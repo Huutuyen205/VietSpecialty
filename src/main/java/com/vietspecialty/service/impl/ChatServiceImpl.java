@@ -194,7 +194,7 @@ public class ChatServiceImpl implements ChatService {
         // Câu trả lời từ guard là xác định (từ chối/chính sách/dữ liệu DB): không để LLM viết lại
         boolean english = guardrails.wantsEnglish(msg);
         String finalReply;
-        if (guardResult.isPresent() && !english) {
+        if (guardResult.isPresent() && (!english || guardResult.get().english())) {
             finalReply = groundedReply;
         } else {
             String enhanced = tryEnhanceWithGeminiMultiTurn(
@@ -435,6 +435,40 @@ public class ChatServiceImpl implements ChatService {
         return false;
     }
 
+    /** Tin nhắn có chứa SĐT người nhận (bỏ khoảng trắng, dấu chấm, +84): coi là đã xác minh. */
+    private static boolean messageContainsPhone(String msg, String receiverPhone) {
+        if (receiverPhone == null || receiverPhone.isBlank()) {
+            return false;
+        }
+        String wanted = normalizePhone(receiverPhone);
+        if (wanted.length() < 9) {
+            return false;
+        }
+        String digits = msg.replaceAll("[^0-9+]", " ");
+        for (String token : digits.split("\\s+")) {
+            if (!token.isBlank() && normalizePhone(token).equals(wanted)) {
+                return true;
+            }
+        }
+        // Số viết liền kiểu "0912 345 678": gộp các nhóm chữ số liền kề
+        return normalizePhone(msg.replaceAll("[^0-9+]", "")).contains(wanted);
+    }
+
+    private static String normalizePhone(String phone) {
+        String d = phone.replaceAll("[^0-9]", "");
+        return d.startsWith("84") && d.length() >= 11 ? "0" + d.substring(2) : d;
+    }
+
+    private String orderNotVerifiedReply(String code, boolean loggedIn) {
+        if (loggedIn) {
+            return "Dạ, mình không tìm thấy đơn hàng mã **\"" + code + "\"** trong tài khoản của bạn. "
+                    + "Bạn vui lòng kiểm tra lại mã đơn (bắt đầu bằng `VS...`) ở mục **\"Đơn hàng của tôi\"**. "
+                    + "Nếu đây là đơn bạn đặt bằng tài khoản khác hoặc không đăng nhập, hãy nhắn lại kèm **số điện thoại người nhận** để mình xác minh nhé!";
+        }
+        return "Dạ, để bảo vệ thông tin khách hàng, mình cần xác minh trước khi tra cứu đơn **\"" + code + "\"** ạ. "
+                + "Bạn vui lòng **đăng nhập đúng tài khoản đặt hàng**, hoặc nhắn lại mã đơn kèm **số điện thoại người nhận** để mình kiểm tra nhé!";
+    }
+
     private String handleOrderLookup(String msg, User user) {
         Matcher m = ORDER_CODE_PATTERN.matcher(msg);
         if (m.find()) {
@@ -444,12 +478,16 @@ public class ChatServiceImpl implements ChatService {
                 Order o = orderOpt.get();
                 if (o.getShop() != null) o.getShop().getName();
                 if (o.getUser() != null) o.getUser().getId();
-                List<OrderItem> items = orderItemRepository.findByOrderId(o.getId());
-                return ragEngine.buildPrivacyAwareOrderResponse(o, user, items);
-            } else {
-                return "Dạ, VietSpecialty đã kiểm tra trên hệ thống nhưng không tìm thấy đơn hàng nào có mã **\"" + code + "\"**. " +
-                        "Bạn vui lòng kiểm tra lại chính xác mã đơn (bắt đầu bằng `VS...`, ví dụ: `VS261111XXXXX`) trong email xác nhận hoặc tại mục **\"Đơn hàng của tôi\"** nhé!";
+                boolean owner = user != null && ((o.getUser() != null && o.getUser().getId().equals(user.getId()))
+                        || user.getRole() == com.vietspecialty.domain.enums.Role.ADMIN);
+                // Chỉ chủ đơn (hoặc admin) hoặc người xác minh được SĐT người nhận mới thấy thông tin; còn lại
+                // nhận cùng một câu trả lời với mã không tồn tại để không dò được mã đơn hợp lệ.
+                if (owner || messageContainsPhone(msg, o.getReceiverPhone())) {
+                    List<OrderItem> items = orderItemRepository.findByOrderId(o.getId());
+                    return ragEngine.buildPrivacyAwareOrderResponse(o, owner ? user : null, items);
+                }
             }
+            return orderNotVerifiedReply(code, user != null);
         }
 
         if (user != null) {
