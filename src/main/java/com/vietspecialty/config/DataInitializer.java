@@ -447,7 +447,7 @@ public class DataInitializer implements CommandLineRunner {
                 .slug(slug)
                 .price(price)
                 .stock(stock)
-                .soldCount(15 + (int)(Math.random() * 85))
+                .soldCount(0) // số đã bán chỉ tăng khi đơn được giao (OrderServiceImpl)
                 .avgRating(BigDecimal.ZERO) // điểm/lượt đánh giá chỉ được tính từ review thật (ReviewServiceImpl)
                 .reviewCount(0)
                 .unit(unit)
