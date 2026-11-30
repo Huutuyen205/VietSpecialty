@@ -90,6 +90,8 @@ public class SecurityConfig {
                                 "/search/**",
                                 "/login",
                                 "/register",
+                                "/forgot-password",
+                                "/reset-password",
                                 "/auth/google/**",
                                 "/css/**",
                                 "/js/**",

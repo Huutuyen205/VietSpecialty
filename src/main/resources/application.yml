@@ -91,6 +91,11 @@ app:
     client-secret: ${GOOGLE_CLIENT_SECRET:}
     redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/auth/google/callback}
 
+  password-reset:
+    token-ttl-minutes: 30
+    max-requests-per-hour: 3
+    log-links: ${PASSWORD_RESET_LOG_LINKS:false}
+
   ai:
     provider: gemini
     gemini:

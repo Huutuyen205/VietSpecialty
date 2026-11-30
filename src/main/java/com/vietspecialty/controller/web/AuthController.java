@@ -30,6 +30,7 @@ public class AuthController {
             @RequestParam(value = "logout", required = false) String logout,
             @RequestParam(value = "registered", required = false) String registered,
             @RequestParam(value = "expired", required = false) String expired,
+            @RequestParam(value = "reset", required = false) String reset,
             Model model
     ) {
         if (SecurityUtils.isAuthenticated()) {
@@ -47,6 +48,9 @@ public class AuthController {
         }
         if (logout != null) {
             model.addAttribute("successMessage", "Bạn đã đăng xuất thành công");
+        }
+        if (reset != null) {
+            model.addAttribute("successMessage", "Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới");
         }
         if (registered != null) {
             model.addAttribute("successMessage", "Đăng ký thành công! Vui lòng đăng nhập");

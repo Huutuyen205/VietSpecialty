@@ -27,6 +27,16 @@ public class AppProperties {
     private Vnpay vnpay = new Vnpay();
     private Google google = new Google();
     private Ai ai = new Ai();
+    private PasswordReset passwordReset = new PasswordReset();
+
+    /** Quên mật khẩu: hạn token, giới hạn số lần yêu cầu, cờ ghi link ra log (CHỈ để phát triển khi chưa có SMTP). */
+    @Getter
+    @Setter
+    public static class PasswordReset {
+        private int tokenTtlMinutes = 30;
+        private int maxRequestsPerHour = 3;
+        private boolean logLinks = false;
+    }
 
     @Getter
     @Setter
