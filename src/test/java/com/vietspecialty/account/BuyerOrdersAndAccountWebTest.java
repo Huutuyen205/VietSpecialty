@@ -148,26 +148,26 @@ class BuyerOrdersAndAccountWebTest {
                 .andExpect(view().name("web/orders/detail"))
                 .andExpect(content().string(containsString(order.getCode())));
 
-        // Wrong buyer IDOR on /account/orders/{code} -> 400 error/500
+        // Wrong buyer IDOR on /account/orders/{code} -> 404 error/404
         mockMvc.perform(get("/account/orders/" + order.getCode()).with(user(attackerDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"));
+                .andExpect(status().isNotFound())
+                .andExpect(view().name("error/404"));
 
-        // Wrong buyer IDOR on POST /orders/{id}/reorder -> 400 error/500, victim & attacker cart untouched
+        // Wrong buyer IDOR on POST /orders/{id}/reorder -> 403 error/403, victim & attacker cart untouched
         mockMvc.perform(post("/orders/" + order.getId() + "/reorder")
                         .with(user(attackerDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"));
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"));
         assertEquals(0, cartItemRepository.countByUserId(owner.getId()));
         assertEquals(0, cartItemRepository.countByUserId(attacker.getId()));
 
-        // Wrong buyer IDOR on POST /orders/{id}/refund-request -> 400 error/500, paymentStatus untouched
+        // Wrong buyer IDOR on POST /orders/{id}/refund-request -> 403 error/403, paymentStatus untouched
         mockMvc.perform(post("/orders/" + order.getId() + "/refund-request")
                         .with(user(attackerDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"));
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"));
         assertEquals(OrderPaymentStatus.UNPAID,
                 orderRepository.findById(order.getId()).orElseThrow().getPaymentStatus());
 

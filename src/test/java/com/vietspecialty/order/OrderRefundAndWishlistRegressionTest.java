@@ -441,8 +441,8 @@ class OrderRefundAndWishlistRegressionTest {
                             .with(user(attackerDetails))
                             .with(csrf())
                             .param("reason", "Hàng bị hư hỏng khi nhận"))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(view().name("error/500"));
+                    .andExpect(status().isForbidden())
+                    .andExpect(view().name("error/403"));
 
             // 2. UNPAID COD order rejected (JSON 400 and HTML redirect + flash errorMessage)
             mockMvc.perform(post("/orders/" + unpaidCodOrder.getId() + "/refund-request")

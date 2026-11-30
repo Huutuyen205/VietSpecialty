@@ -456,8 +456,8 @@ class SellerProductWebTest {
 
         // GET /{id}/edit -> 400 error/500 AUTH_002
         mockMvc.perform(get("/seller/products/" + productA.getId() + "/edit").with(user(sellerBDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "AUTH_002"));
 
         // POST /{id}/edit -> 200 seller/products/form with errorMessage
@@ -480,16 +480,16 @@ class SellerProductWebTest {
         mockMvc.perform(post("/seller/products/" + productA.getId() + "/toggle")
                         .with(user(sellerBDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isNotFound())
+                .andExpect(view().name("error/404"))
                 .andExpect(model().attribute("errorCode", "PROD_001"));
 
         // POST /{id}/delete -> 400 error/500 PROD_001
         mockMvc.perform(post("/seller/products/" + productA.getId() + "/delete")
                         .with(user(sellerBDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isNotFound())
+                .andExpect(view().name("error/404"))
                 .andExpect(model().attribute("errorCode", "PROD_001"));
 
         Product unchanged = productRepository.findById(productA.getId()).orElseThrow();
@@ -531,25 +531,25 @@ class SellerProductWebTest {
         CustomUserDetails pendingDetails = new CustomUserDetails(pendingSeller);
 
         mockMvc.perform(get("/seller/products").with(user(suspendedDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "SHOP_004"));
 
         mockMvc.perform(get("/seller/products/create").with(user(suspendedDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "SHOP_004"));
 
         mockMvc.perform(post("/seller/products/" + prod.getId() + "/toggle")
                         .with(user(suspendedDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "SHOP_004"));
 
         mockMvc.perform(get("/seller/products").with(user(pendingDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "SHOP_004"));
     }
 }

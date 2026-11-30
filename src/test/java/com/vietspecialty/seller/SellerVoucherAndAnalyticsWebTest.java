@@ -145,7 +145,7 @@ class SellerVoucherAndAnalyticsWebTest {
                 .andExpect(view().name("seller/vouchers/form"))
                 .andExpect(model().attributeExists("errorMessage"));
 
-        // 3. endAt < startAt -> 200 seller/vouchers/form + errorMessage
+        // 3. endAt < startAt -> 200 seller/vouchers/form + lỗi tại ô endAt
         String otherCode = "DATE" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         mockMvc.perform(post("/seller/vouchers/create")
                         .with(user(sellerDetails))
@@ -159,7 +159,7 @@ class SellerVoucherAndAnalyticsWebTest {
                         .param("endAt", startStr))
                 .andExpect(status().isOk())
                 .andExpect(view().name("seller/vouchers/form"))
-                .andExpect(model().attributeExists("errorMessage"));
+                .andExpect(model().attributeHasFieldErrors("voucherForm", "endAt")); // lỗi hiện tại ô ngày kết thúc
 
         // 4. Bean Validation errors: blank code + discountValue = 0
         mockMvc.perform(post("/seller/vouchers/create")
@@ -242,8 +242,8 @@ class SellerVoucherAndAnalyticsWebTest {
         mockMvc.perform(post("/seller/vouchers/" + voucher.getId() + "/toggle")
                         .with(user(sellerBDetails))
                         .with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isForbidden())
+                .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "AUTH_002"));
         assertFalse(voucherRepository.findById(voucher.getId()).orElseThrow().getIsActive());
     }

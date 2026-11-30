@@ -306,8 +306,8 @@ class SellerOrderWebTest {
 
         // GET /{code} -> 400 error/500 ORDER_001
         mockMvc.perform(get("/seller/orders/" + orderA.getCode()).with(user(sellerBDetails)))
-                .andExpect(status().isBadRequest())
-                .andExpect(view().name("error/500"))
+                .andExpect(status().isNotFound())
+                .andExpect(view().name("error/404"))
                 .andExpect(model().attribute("errorCode", "ORDER_001"));
 
         // POST /{id}/confirm (numeric ID and code) -> 302 /seller/orders + flash errorMessage
