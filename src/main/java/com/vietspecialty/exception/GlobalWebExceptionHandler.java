@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Controller;
@@ -11,22 +12,39 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.servlet.view.RedirectView;
 
 @Slf4j
 @Order(Ordered.LOWEST_PRECEDENCE)
 @ControllerAdvice(annotations = Controller.class)
 public class GlobalWebExceptionHandler {
 
+    /**
+     * Lỗi nghiệp vụ: trả đúng mã HTTP của {@link ErrorCode} và đúng trang
+     * (404 -> trang không tìm thấy, 403 -> trang không có quyền, 401 -> về trang đăng nhập, 4xx khác -> trang "yêu cầu không hợp lệ").
+     */
     @ExceptionHandler(BusinessException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public String handleBusinessException(BusinessException ex, HttpServletRequest request, Model model) {
-        log.warn("Web business error [{}]: {}", request.getRequestURI(), ex.getMessage());
-        model.addAttribute("errorCode", ex.getErrorCode().getCode());
-        model.addAttribute("errorMessage", ex.getMessage());
-        model.addAttribute("requestUri", request.getRequestURI());
-        return "error/500";
+    public ModelAndView handleBusinessException(BusinessException ex, HttpServletRequest request) {
+        HttpStatus status = ex.getErrorCode().getHttpStatus();
+        log.warn("Web business error [{}] {}: {}", request.getRequestURI(), status.value(), ex.getMessage());
+
+        if (status == HttpStatus.UNAUTHORIZED) {
+            return new ModelAndView(new RedirectView("/login", true));
+        }
+        String view = switch (status) {
+            case NOT_FOUND -> "error/404";
+            case FORBIDDEN -> "error/403";
+            default -> status.is5xxServerError() ? "error/500" : "error/400";
+        };
+        ModelAndView mav = new ModelAndView(view);
+        mav.setStatus(status);
+        mav.addObject("errorCode", ex.getErrorCode().getCode());
+        mav.addObject("errorMessage", ex.getMessage());
+        mav.addObject("requestUri", request.getRequestURI());
+        return mav;
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -45,6 +63,16 @@ public class GlobalWebExceptionHandler {
         return "error/404";
     }
 
+    /** Dữ liệu vượt ràng buộc CSDL mà form chưa chặn (số quá lớn, quá dài...): báo lỗi người dùng chứ không phải sự cố hệ thống. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request, Model model) {
+        log.warn("Web data integrity violation [{}]: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
+        model.addAttribute("errorMessage", "Dữ liệu bạn nhập vượt quá giới hạn cho phép hoặc không hợp lệ. Vui lòng kiểm tra lại và thử lại.");
+        model.addAttribute("requestUri", request.getRequestURI());
+        return "error/400";
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public String handleGeneralException(Exception ex, HttpServletRequest request, Model model) {
@@ -54,4 +82,3 @@ public class GlobalWebExceptionHandler {
         return "error/500";
     }
 }
-
