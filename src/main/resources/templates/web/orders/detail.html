@@ -14,6 +14,7 @@
         orderId: null,
         cancelModalOpen: false,
         refundModalOpen: false,
+        receiveModalOpen: false,
         refundReason: '',
         submittingRefund: false,
         cancelReason: '',
@@ -80,9 +81,6 @@
             }
         },
         async confirmReceived() {
-            if (!confirm('Bạn xác nhận đã nhận được toàn bộ kiện hàng đặc sản đúng như mô tả?')) {
-                return;
-            }
             this.loading = true;
             try {
                 const res = await window.api.post('/api/orders/' + this.orderId + '/received', {});
@@ -346,7 +344,7 @@
 
             <!-- Nút Xác nhận đã nhận hàng nếu đang ở SHIPPING -->
             <button th:if="${order.status.name() == 'SHIPPING'}"
-                    @click="confirmReceived()"
+                    @click="receiveModalOpen = true"
                     :disabled="loading"
                     class="btn btn-primary py-2.5 px-6 text-xs font-bold">
                 <i data-lucide="check" class="w-4 h-4 mr-1.5"></i> Đã nhận được hàng
@@ -397,6 +395,34 @@
                 </button>
             </div>
         </form>
+    </div>
+
+    <!-- Modal xác nhận đã nhận hàng -->
+    <div x-show="receiveModalOpen" x-cloak
+         th:if="${order.status.name() == 'SHIPPING'}"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/50 backdrop-blur-sm">
+        <div class="bg-surface rounded-3xl max-w-md w-full p-6 border border-line shadow-2xl space-y-4"
+             @click.away="if (!loading) receiveModalOpen = false">
+            <div class="flex items-center justify-between pb-2 border-b border-line">
+                <h3 class="text-base font-bold text-ink">Xác nhận đã nhận hàng</h3>
+                <button type="button" @click="receiveModalOpen = false" class="text-ink-muted hover:text-ink">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <p class="text-xs text-ink-muted leading-relaxed">
+                Bạn xác nhận đã nhận được toàn bộ kiện hàng đặc sản đúng như mô tả? Sau khi xác nhận, đơn hàng chuyển sang
+                <strong>Đã giao hàng</strong> và bạn không thể hoàn tác thao tác này.
+            </p>
+            <div class="flex items-center justify-end gap-3 pt-3 border-t border-line">
+                <button type="button" @click="receiveModalOpen = false" :disabled="loading"
+                        class="btn btn-outline py-2 px-4 text-xs font-semibold">Chưa nhận được</button>
+                <button type="button" @click="confirmReceived()" :disabled="loading"
+                        class="btn btn-primary py-2 px-5 text-xs font-bold disabled:opacity-50">
+                    <span x-show="!loading">Đã nhận đủ hàng</span>
+                    <span x-show="loading" x-cloak>Đang xử lý...</span>
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- Modal hủy đơn hàng -->
