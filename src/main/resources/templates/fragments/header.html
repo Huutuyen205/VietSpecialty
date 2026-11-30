@@ -128,7 +128,7 @@
                                "
                                @focus="if (suggestions.length > 0) suggestOpen = true"
                                autocomplete="off"
-                               placeholder="Tìm trà Tân Cương, nước mắm Phú Quốc, cà phê Cầu Đất..."
+                               placeholder="Tìm trà, mắm, bánh..."
                                class="w-full pl-10 pr-24 py-2.5 rounded-full border border-line bg-surface-muted/70 text-ink placeholder-ink-muted text-xs sm:text-sm focus:bg-surface focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 shadow-inner-xs transition">
                         <button type="submit" class="absolute right-1 px-4 py-1.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-xs hover:shadow-sm transition flex items-center gap-1 active:scale-95">
                             <span>Tìm kiếm</span>
@@ -184,7 +184,7 @@
                 <a th:href="@{/explore}"
                    title="Bản đồ đặc sản 4 miền"
                    aria-label="Bản đồ đặc sản"
-                   class="hidden lg:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-xs font-semibold text-ink bg-surface-muted hover:bg-primary-50 hover:text-primary-700 border border-line transition whitespace-nowrap">
+                   class="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-xs font-semibold text-ink bg-surface-muted hover:bg-primary-50 hover:text-primary-700 border border-line transition whitespace-nowrap">
                     <i data-lucide="compass" class="w-3.5 h-3.5 text-primary-600 shrink-0"></i>
                     <span class="hidden 2xl:inline">Bản đồ đặc sản</span>
                     <span class="2xl:hidden">Bản đồ</span>
@@ -368,6 +368,18 @@
                     <i data-lucide="search" class="w-3.5 h-3.5 text-primary-600"></i>
                 </span>
             </form>
+        </div>
+    </div>
+
+    <!-- Thanh phụ ở màn hình vừa (lg đến xl): vùng miền + bản đồ, vì thanh chính không đủ chỗ -->
+    <div class="hidden lg:block 2xl:hidden border-t border-line/60 bg-surface-muted/40">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex items-center gap-2 text-xs font-medium whitespace-nowrap">
+            <span class="text-ink-muted">Khám phá:</span>
+            <a th:href="@{/regions/mien-bac}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-surface transition text-ink"><span class="w-2 h-2 rounded-full bg-[#0F9D8A]"></span><span>Bắc Bộ</span></a>
+            <a th:href="@{/regions/mien-trung}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-surface transition text-ink"><span class="w-2 h-2 rounded-full bg-[#E9A21F]"></span><span>Miền Trung</span></a>
+            <a th:href="@{/regions/tay-nguyen}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-surface transition text-ink"><span class="w-2 h-2 rounded-full bg-[#8B5E3C]"></span><span>Tây Nguyên</span></a>
+            <a th:href="@{/regions/mien-nam}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-surface transition text-ink"><span class="w-2 h-2 rounded-full bg-[#E8704A]"></span><span>Nam Bộ</span></a>
+            <a th:href="@{/explore}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-surface transition text-ink"><i data-lucide="compass" class="w-3.5 h-3.5 text-primary-600"></i><span>Bản đồ đặc sản</span></a>
         </div>
     </div>
 
