@@ -17,16 +17,19 @@ public record ProductCreateRequest(
 
         @NotNull(message = "Giá bán không được để trống")
         @DecimalMin(value = "1000", message = "Giá sản phẩm tối thiểu là 1.000₫")
+        @jakarta.validation.constraints.DecimalMax(value = "999999999999", message = "Giá sản phẩm tối đa 999.999.999.999₫")
         BigDecimal price,
 
         @NotNull(message = "Số lượng tồn kho không được để trống")
         @Min(value = 0, message = "Tồn kho không được âm")
+        @Max(value = 10000000, message = "Tồn kho tối đa 10.000.000")
         Integer stock,
 
         @NotBlank(message = "Đơn vị tính không được để trống (ví dụ: Hộp 500g, Kg, Chai...)")
         String unit,
 
         @Min(value = 1, message = "Khối lượng phải lớn hơn 0")
+        @Max(value = 1000000, message = "Khối lượng tối đa 1.000.000 g")
         Integer weightGram,
 
         @NotBlank(message = "Xuất xứ chi tiết không được để trống (ví dụ: Xã Tân Cương, Thái Nguyên)")

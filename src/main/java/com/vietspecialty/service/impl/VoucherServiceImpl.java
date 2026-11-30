@@ -7,6 +7,7 @@ import com.vietspecialty.domain.enums.DiscountType;
 import com.vietspecialty.domain.enums.VoucherScope;
 import com.vietspecialty.domain.enums.VoucherUsageStatus;
 import com.vietspecialty.dto.request.VoucherCreateRequest;
+import com.vietspecialty.dto.request.VoucherRulesValidator;
 import com.vietspecialty.dto.response.VoucherResponse;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
@@ -188,6 +189,9 @@ public class VoucherServiceImpl implements VoucherService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã giảm giá '" + code + "' đã tồn tại trên hệ thống");
         }
 
+        VoucherRulesValidator.check(request).stream().findFirst().ifPresent(x -> {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, x.message());
+        });
         if (request.endAt().isBefore(request.startAt())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thời gian kết thúc phải sau thời gian bắt đầu");
         }
@@ -226,6 +230,9 @@ public class VoucherServiceImpl implements VoucherService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã giảm giá '" + code + "' đã tồn tại trên hệ thống");
         }
 
+        VoucherRulesValidator.check(request).stream().findFirst().ifPresent(x -> {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, x.message());
+        });
         if (request.endAt().isBefore(request.startAt())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thời gian kết thúc phải sau thời gian bắt đầu");
         }

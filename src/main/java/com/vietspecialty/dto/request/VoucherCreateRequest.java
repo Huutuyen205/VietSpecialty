@@ -11,6 +11,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+@ValidVoucherRules
 public record VoucherCreateRequest(
         @NotBlank(message = "Mã voucher không được để trống")
         @Size(min = 3, max = 50, message = "Mã voucher từ 3 đến 50 ký tự")
