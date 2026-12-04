@@ -190,19 +190,30 @@ public class ChatServiceImpl implements ChatService {
             }
         }
 
-        // 8. Nếu có Google AI Studio API Key hợp lệ (AIza...), kết hợp Gemini Multi-turn LLM với Grounded Context
-        // Câu trả lời từ guard là xác định (từ chối/chính sách/dữ liệu DB): không để LLM viết lại
+        // 8. Nếu có API Key hợp lệ (AIza... hoặc AQ.), kết hợp Gemini Multi-turn LLM với toàn bộ danh mục sản phẩm đang bán.
+        // Các nhánh xác định (guardrail, ngoài phạm vi tiếng Việt, tra cứu đơn hàng tiếng Việt) trả thẳng từ DB/guard, không gửi sang LLM.
         boolean english = guardrails.wantsEnglish(msg);
         String finalReply;
-        if (guardResult.isPresent() && (!english || guardResult.get().english())) {
+        if ((guardResult.isPresent() && (!english || guardResult.get().english()))
+                || (!outOfScopeCategories.isEmpty() && !english)
+                || (intent == ChatIntent.ORDER_LOOKUP && !english)) {
             finalReply = groundedReply;
         } else {
             String enhanced = tryEnhanceWithGeminiMultiTurn(
-                    msg, historyTurns, activeContextProducts, suggestedEntityProducts, activeVouchers, groundedReply, english
+                    msg, historyTurns, activeContextProducts, allActiveProducts, activeVouchers, groundedReply, english
             );
-            finalReply = (english && enhanced == null)
-                    ? guardrails.englishFallback(intent, groundedReply, suggestedEntityProducts)
-                    : (enhanced != null ? enhanced : groundedReply);
+            if (enhanced != null) {
+                finalReply = enhanced;
+                List<Product> mentionedInLlm = extractProductsMentionedInReply(enhanced, allActiveProducts);
+                if (!mentionedInLlm.isEmpty()) {
+                    suggestedEntityProducts.clear();
+                    suggestedEntityProducts.addAll(mentionedInLlm);
+                }
+            } else {
+                finalReply = english
+                        ? guardrails.englishFallback(intent, groundedReply, suggestedEntityProducts)
+                        : groundedReply;
+            }
         }
 
         List<ProductCardResponse> suggestedProducts = suggestedEntityProducts.stream()
@@ -252,18 +263,19 @@ public class ChatServiceImpl implements ChatService {
             String currentMessage,
             List<Map<String, String>> historyTurns,
             List<Product> activeContextProducts,
-            List<Product> suggestedEntityProducts,
+            List<Product> allActiveProducts,
             List<Voucher> activeVouchers,
             String groundedReply,
             boolean english
     ) {
         String systemPrompt = ragEngine.buildGroundedSystemPrompt(
-                activeContextProducts, suggestedEntityProducts, activeVouchers
+                activeContextProducts, allActiveProducts, activeVouchers
         );
         String userPromptWithFacts = "Tin nhắn khách hàng: \"" + currentMessage + "\"\n\n" +
-                "[DỮ LIỆU ĐÃ KIỂM CHỨNG TỪ DATABASE VIETSPECIALTY ĐỂ BẠN TRẢ LỜI CHÍNH XÁC]:\n" +
+                "[BẢN NHÁP THAM KHẢO TỪ HỆ THỐNG TỪ KHÓA (chỉ dùng để tham khảo, có thể chưa hiểu đúng hoàn toàn ý khách)]:\n" +
                 groundedReply + "\n\n" +
-                "Hãy trả lời khách hàng thật tự nhiên, thân thiện và giữ nguyên chính xác 100% tên sản phẩm, con số giá tiền, trọng lượng, hạn dùng, cách bảo quản, mã voucher trong dữ liệu trên." +
+                "Hãy tự hiểu đúng nhu cầu thực sự của khách hàng dựa trên lịch sử hội thoại và câu hỏi hiện tại, chọn các đặc sản phù hợp nhất từ TOÀN BỘ danh sách sản phẩm đang bán trong system instruction, và trả lời thật tự nhiên, thân thiện, thuyết phục. " +
+                "Giữ chính xác 100% tên sản phẩm, con số giá tiền, trọng lượng, hạn dùng, cách bảo quản, mã voucher theo dữ liệu trong system instruction; tuyệt đối không bịa thông tin hay sản phẩm không có trong danh sách." +
                 (english ? "\nIMPORTANT: The customer wants an English reply. Answer entirely in English (keep product names and prices exactly as given)." : "");
 
         String llmReply = geminiClient.generateMultiTurnContent(systemPrompt, historyTurns, userPromptWithFacts);
@@ -272,6 +284,28 @@ public class ChatServiceImpl implements ChatService {
         }
         geminiClient.logFallback(geminiClient.isEnabled() ? "Gemini lỗi/không trả kết quả" : "chưa cấu hình khóa Gemini");
         return null; // caller dùng câu trả lời dự phòng (tiếng Việt, hoặc tiếng Anh dựng từ dữ liệu thật)
+    }
+
+    private List<Product> extractProductsMentionedInReply(String reply, List<Product> allActiveProducts) {
+        if (reply == null || reply.isBlank() || allActiveProducts == null || allActiveProducts.isEmpty()) {
+            return List.of();
+        }
+        String normReply = VietnameseTextUtils.normalizeSearchText(reply);
+        List<Map.Entry<Integer, Product>> matches = new ArrayList<>();
+        for (Product p : allActiveProducts) {
+            if (p.getName() == null || p.getName().isBlank()) continue;
+            String normName = VietnameseTextUtils.normalizeSearchText(p.getName());
+            int idx = normReply.indexOf(normName);
+            if (idx >= 0) {
+                matches.add(Map.entry(idx, p));
+            }
+        }
+        matches.sort(Comparator.comparingInt(Map.Entry::getKey));
+        return matches.stream()
+                .map(Map.Entry::getValue)
+                .distinct()
+                .limit(4)
+                .toList();
     }
 
     private List<Product> loadAllActiveProductsInitialized() {

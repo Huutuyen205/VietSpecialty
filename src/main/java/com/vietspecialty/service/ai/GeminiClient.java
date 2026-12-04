@@ -10,6 +10,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,8 +27,8 @@ public class GeminiClient {
     private final java.util.concurrent.atomic.AtomicLong fallbackCount = new java.util.concurrent.atomic.AtomicLong();
 
     private static final List<String> FALLBACK_MODELS = List.of(
-            "gemini-2.0-flash",
-            "gemini-1.5-flash"
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite"
     );
 
     /**
@@ -39,7 +40,7 @@ public class GeminiClient {
 
     /**
      * Gửi yêu cầu hội thoại đa lượt (Multi-turn Conversational RAG) tới Gemini REST API.
-     * Tự động kiểm tra định dạng Google AI Studio API Key (bắt đầu bằng "AIza") và hỗ trợ fallback model.
+     * Tự động kiểm tra định dạng API Key (bắt đầu bằng "AIza" hoặc "AQ.") và hỗ trợ fallback model.
      */
     public String generateMultiTurnContent(
             String systemInstruction,
@@ -62,7 +63,7 @@ public class GeminiClient {
 
         Map<String, Object> requestBody = buildRequestBody(systemInstruction, historyTurns, currentMessage);
 
-        int timeoutSeconds = Math.max(4, Math.min(15, appProperties.getAi().getGemini().getTimeoutSeconds()));
+        int timeoutSeconds = Math.max(4, Math.min(30, appProperties.getAi().getGemini().getTimeoutSeconds()));
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(timeoutSeconds * 1000);
         requestFactory.setReadTimeout(timeoutSeconds * 1000);
@@ -74,26 +75,24 @@ public class GeminiClient {
         for (String model : candidateModels) {
             try {
                 String url = "https://generativelanguage.googleapis.com/v1beta/models/"
-                        + model + ":generateContent?key=" + apiKey;
+                        + model + ":generateContent";
 
-                String responseJson = restClient.post()
+                byte[] responseBytes = restClient.post()
                         .uri(url)
+                        .header("x-goog-api-key", apiKey)
+                        .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(requestBody)
                         .retrieve()
-                        .body(String.class);
+                        .body(byte[].class);
 
-                if (responseJson != null && !responseJson.isBlank()) {
-                    JsonNode root = objectMapper.readTree(responseJson);
-                    JsonNode textNode = root.path("candidates")
-                            .path(0)
-                            .path("content")
-                            .path("parts")
-                            .path(0)
-                            .path("text");
-                    if (!textNode.isMissingNode() && !textNode.asText().isBlank()) {
-                        return textNode.asText().trim();
-                    }
+                String responseJson = responseBytes != null
+                        ? new String(responseBytes, StandardCharsets.UTF_8)
+                        : null;
+
+                String extracted = extractResponseText(responseJson);
+                if (extracted != null) {
+                    return extracted;
                 }
             } catch (Exception e) {
                 log.warn("Gemini API call failed on model {}: {}. Trying fallback if available.", model, e.getMessage());
@@ -129,12 +128,46 @@ public class GeminiClient {
         }
     }
 
+    /**
+     * Ghép toàn bộ các phần text trong candidates[0].content.parts, bỏ qua các phần suy nghĩ nội bộ (thought=true).
+     */
+    String extractResponseText(String responseJson) {
+        if (responseJson == null || responseJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(responseJson);
+            JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+            if (!parts.isArray()) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (JsonNode part : parts) {
+                if (part.path("thought").asBoolean(false)) {
+                    continue;
+                }
+                JsonNode textNode = part.path("text");
+                if (!textNode.isMissingNode() && !textNode.isNull()) {
+                    String text = textNode.asText();
+                    if (!text.isEmpty()) {
+                        sb.append(text);
+                    }
+                }
+            }
+            String combined = sb.toString().trim();
+            return combined.isBlank() ? null : combined;
+        } catch (Exception e) {
+            log.warn("Failed to parse Gemini response JSON: {}", e.getMessage());
+            return null;
+        }
+    }
+
     public boolean isValidGoogleAiStudioKey(String apiKey) {
         if (apiKey == null || apiKey.isBlank()) {
             return false;
         }
         String trimmed = apiKey.trim();
-        return trimmed.startsWith("AIza") && trimmed.length() >= 30;
+        return (trimmed.startsWith("AIza") || trimmed.startsWith("AQ.")) && trimmed.length() >= 30;
     }
 
     private List<String> buildCandidateModels(String configuredModel) {
@@ -214,7 +247,7 @@ public class GeminiClient {
         body.put("contents", contents);
         body.put("generationConfig", Map.of(
                 "temperature", 0.35,
-                "maxOutputTokens", 900,
+                "maxOutputTokens", 4096,
                 "topP", 0.9
         ));
 
