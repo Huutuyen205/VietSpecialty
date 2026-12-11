@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -69,20 +70,22 @@ public class CheckoutController {
                 }
             }
 
-            if (systemVoucherCode != null && !systemVoucherCode.isBlank()) {
-                try {
-                    // Kiểm tra sơ bộ để hiển thị thông báo nếu mã sàn không hợp lệ
-                    CheckoutPreviewResponse tempPreview = orderService.previewCheckout(userDetails.getId(), shippingMethod, null, shopVoucherCodes);
-                    voucherService.validateAndGetVoucher(systemVoucherCode.trim(), null, tempPreview.subtotal(), userDetails.getId());
-                    model.addAttribute("voucherSuccessMessage", "Đã áp dụng mã ưu đãi sàn: " + systemVoucherCode.trim().toUpperCase());
-                } catch (BusinessException vex) {
-                    model.addAttribute("voucherErrorMessage", vex.getMessage());
-                }
-            }
-
             CheckoutPreviewResponse preview = orderService.previewCheckout(
                     userDetails.getId(), shippingMethod, systemVoucherCode, shopVoucherCodes
             );
+
+            if (systemVoucherCode != null && !systemVoucherCode.isBlank()) {
+                if (preview.systemDiscount() != null && preview.systemDiscount().compareTo(BigDecimal.ZERO) > 0) {
+                    model.addAttribute("voucherSuccessMessage", "Đã áp dụng mã ưu đãi sàn: " + systemVoucherCode.trim().toUpperCase());
+                } else {
+                    try {
+                        voucherService.validateAndGetVoucher(systemVoucherCode.trim(), null, preview.subtotal(), userDetails.getId());
+                        model.addAttribute("voucherSuccessMessage", "Đã áp dụng mã ưu đãi sàn: " + systemVoucherCode.trim().toUpperCase());
+                    } catch (BusinessException vex) {
+                        model.addAttribute("voucherErrorMessage", vex.getMessage());
+                    }
+                }
+            }
 
             List<AddressResponse> userAddresses = addressService.getUserAddresses(userDetails.getId());
 

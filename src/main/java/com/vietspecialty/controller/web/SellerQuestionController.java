@@ -7,10 +7,10 @@ import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.ProductCommentService;
 import com.vietspecialty.service.ShopService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
@@ -36,7 +36,7 @@ public class SellerQuestionController {
             Model model
     ) {
         ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Pageable pageable = PaginationUtils.pageRequest(page, size);
         Page<ProductComment> questionPage = productCommentService.getShopQuestions(shop.id(), pageable);
 
         model.addAttribute("shop", shop);

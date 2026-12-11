@@ -184,6 +184,25 @@ public class VoucherServiceImpl implements VoucherService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
+        Voucher voucher = buildAndValidateVoucher(request, VoucherScope.SHOP, shop, user);
+        Voucher saved = voucherRepository.save(voucher);
+        log.info("Gian hàng {} tạo voucher thành công: {}", shop.getName(), saved.getCode());
+        return VoucherMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public VoucherResponse createPlatformVoucher(Long adminId, VoucherCreateRequest request) {
+        User admin = userRepository.findById(adminId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        Voucher voucher = buildAndValidateVoucher(request, VoucherScope.PLATFORM, null, admin);
+        Voucher saved = voucherRepository.save(voucher);
+        log.info("Admin {} tạo voucher toàn sàn thành công: {}", admin.getEmail(), saved.getCode());
+        return VoucherMapper.toResponse(saved);
+    }
+
+    private Voucher buildAndValidateVoucher(VoucherCreateRequest request, VoucherScope scope, Shop shop, User createdBy) {
         String code = request.code().trim().toUpperCase();
         if (voucherRepository.existsByCodeIgnoreCase(code)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã giảm giá '" + code + "' đã tồn tại trên hệ thống");
@@ -196,10 +215,10 @@ public class VoucherServiceImpl implements VoucherService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thời gian kết thúc phải sau thời gian bắt đầu");
         }
 
-        Voucher voucher = Voucher.builder()
+        return Voucher.builder()
                 .code(code)
                 .name(request.name().trim())
-                .scope(VoucherScope.SHOP)
+                .scope(scope)
                 .shop(shop)
                 .discountType(request.discountType())
                 .discountValue(request.discountValue())
@@ -211,53 +230,8 @@ public class VoucherServiceImpl implements VoucherService {
                 .startAt(request.startAt())
                 .endAt(request.endAt())
                 .isActive(true)
-                .createdBy(user)
+                .createdBy(createdBy)
                 .build();
-
-        Voucher saved = voucherRepository.save(voucher);
-        log.info("Gian hàng {} tạo voucher thành công: {}", shop.getName(), code);
-        return VoucherMapper.toResponse(saved);
-    }
-
-    @Override
-    @Transactional
-    public VoucherResponse createPlatformVoucher(Long adminId, VoucherCreateRequest request) {
-        User admin = userRepository.findById(adminId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-
-        String code = request.code().trim().toUpperCase();
-        if (voucherRepository.existsByCodeIgnoreCase(code)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã giảm giá '" + code + "' đã tồn tại trên hệ thống");
-        }
-
-        VoucherRulesValidator.check(request).stream().findFirst().ifPresent(x -> {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, x.message());
-        });
-        if (request.endAt().isBefore(request.startAt())) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thời gian kết thúc phải sau thời gian bắt đầu");
-        }
-
-        Voucher voucher = Voucher.builder()
-                .code(code)
-                .name(request.name().trim())
-                .scope(VoucherScope.PLATFORM)
-                .shop(null)
-                .discountType(request.discountType())
-                .discountValue(request.discountValue())
-                .maxDiscount(request.maxDiscount())
-                .minOrderValue(request.minOrderValue() != null ? request.minOrderValue() : BigDecimal.ZERO)
-                .usageLimit(request.usageLimit())
-                .usedCount(0)
-                .perUserLimit(request.perUserLimit() != null ? request.perUserLimit() : 1)
-                .startAt(request.startAt())
-                .endAt(request.endAt())
-                .isActive(true)
-                .createdBy(admin)
-                .build();
-
-        Voucher saved = voucherRepository.save(voucher);
-        log.info("Admin {} tạo voucher toàn sàn thành công: {}", admin.getEmail(), code);
-        return VoucherMapper.toResponse(saved);
     }
 
     @Override

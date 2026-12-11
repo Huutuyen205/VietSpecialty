@@ -10,11 +10,11 @@ import com.vietspecialty.dto.response.DashboardSummaryResponse;
 import com.vietspecialty.dto.response.RevenueStatResponse;
 import com.vietspecialty.dto.response.ShopResponse;
 import com.vietspecialty.repository.OrderRepository;
-import com.vietspecialty.repository.ProvinceRepository;
 import com.vietspecialty.repository.RegionRepository;
 import com.vietspecialty.repository.ShopRepository;
 import com.vietspecialty.repository.UserRepository;
 import com.vietspecialty.service.AnalyticsService;
+import com.vietspecialty.service.CatalogService;
 import com.vietspecialty.service.ShopService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,7 +43,7 @@ public class AdminDashboardController {
     private final UserRepository userRepository;
     private final OrderRepository orderRepository;
     private final RegionRepository regionRepository;
-    private final ProvinceRepository provinceRepository;
+    private final CatalogService catalogService;
     private final ShopService shopService;
 
     @GetMapping("/admin/dashboard")
@@ -99,9 +99,16 @@ public class AdminDashboardController {
             countByRegion.merge(regId, ((Number) row[2]).longValue(), Long::sum);
         }
 
+        Map<Integer, Long> provinceCountByRegion = new LinkedHashMap<>();
+        for (Province p : catalogService.getAllProvinces()) {
+            if (p.getRegion() != null) {
+                provinceCountByRegion.merge(p.getRegion().getId(), 1L, Long::sum);
+            }
+        }
+
         List<RevenueStatResponse> result = new ArrayList<>();
         for (Region r : regions) {
-            long provinceCount = provinceRepository.findByRegionIdOrderByNameAsc(r.getId()).size();
+            long provinceCount = provinceCountByRegion.getOrDefault(r.getId(), 0L);
             long orderCount = countByRegion.getOrDefault(r.getId(), 0L);
             result.add(new RevenueStatResponse(
                     r.getName(),

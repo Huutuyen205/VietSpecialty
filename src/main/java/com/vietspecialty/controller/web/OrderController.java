@@ -2,7 +2,6 @@ package com.vietspecialty.controller.web;
 
 import com.vietspecialty.domain.entity.Order;
 import com.vietspecialty.domain.entity.OrderItem;
-import com.vietspecialty.domain.enums.OrderPaymentStatus;
 import com.vietspecialty.domain.enums.OrderStatus;
 import com.vietspecialty.domain.enums.ProductStatus;
 import com.vietspecialty.dto.ApiResponse;
@@ -16,14 +15,13 @@ import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.CartService;
 import com.vietspecialty.service.OrderService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
@@ -50,7 +48,7 @@ public class OrderController {
             return "redirect:/login?redirect=/orders";
         }
 
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Pageable pageable = PaginationUtils.pageRequest(page, size);
         Page<OrderSummaryResponse> orderPage = orderService.getBuyerOrders(userDetails.getId(), status, pageable);
 
         model.addAttribute("orderPage", orderPage);

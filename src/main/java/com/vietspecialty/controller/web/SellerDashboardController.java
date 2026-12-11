@@ -1,12 +1,9 @@
 package com.vietspecialty.controller.web;
 
 import com.vietspecialty.domain.entity.Product;
-import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.dto.response.DashboardSummaryResponse;
 import com.vietspecialty.dto.response.OrderSummaryResponse;
 import com.vietspecialty.dto.response.ShopResponse;
-import com.vietspecialty.exception.BusinessException;
-import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.repository.ProductRepository;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
@@ -36,10 +33,7 @@ public class SellerDashboardController {
 
     @GetMapping("/seller/dashboard")
     public String dashboard(@CurrentUser CustomUserDetails userDetails, Model model) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         DashboardSummaryResponse stats = analyticsService.getSellerDashboardSummary(shop.id());
         List<Product> lowStockProducts = productRepository.findLowStockProductsByShopId(shop.id(), PageRequest.of(0, 5));

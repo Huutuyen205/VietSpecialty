@@ -1,17 +1,13 @@
 package com.vietspecialty.service.impl;
 
-import com.vietspecialty.domain.entity.Shop;
 import com.vietspecialty.domain.enums.OrderStatus;
-import com.vietspecialty.domain.enums.ProductStatus;
 import com.vietspecialty.dto.response.DashboardSummaryResponse;
 import com.vietspecialty.dto.response.RevenueStatResponse;
 import com.vietspecialty.repository.OrderRepository;
 import com.vietspecialty.repository.ProductRepository;
-import com.vietspecialty.repository.ShopRepository;
 import com.vietspecialty.service.AnalyticsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,7 +25,6 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
-    private final ShopRepository shopRepository;
 
     @Override
     public DashboardSummaryResponse getSellerDashboardSummary(Long shopId) {
@@ -43,7 +38,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         long cancelledOrders = orderRepository.countByShopIdAndStatus(shopId, OrderStatus.CANCELLED);
 
         long totalProducts = productRepository.countByShopId(shopId);
-        long lowStockProducts = productRepository.findLowStockProductsByShopId(shopId, PageRequest.of(0, 100)).size();
+        long lowStockProducts = productRepository.countLowStockProductsByShopId(shopId);
 
         return new DashboardSummaryResponse(
                 totalRevenue,
@@ -63,10 +58,11 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public List<RevenueStatResponse> getSellerDailyRevenue(Long shopId, int days) {
-        LocalDateTime startDate = LocalDate.now().minusDays(days - 1).atStartOfDay();
+        int safeDays = Math.max(1, Math.min(365, days));
+        LocalDateTime startDate = LocalDate.now().minusDays(safeDays - 1).atStartOfDay();
         List<Object[]> rawStats = orderRepository.getDailyRevenueByShop(shopId, startDate);
 
-        return mapToDailyRevenueList(rawStats, days);
+        return mapToDailyRevenueList(rawStats, safeDays);
     }
 
     @Override
@@ -101,10 +97,11 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public List<RevenueStatResponse> getAdminDailyRevenue(int days) {
-        LocalDateTime startDate = LocalDate.now().minusDays(days - 1).atStartOfDay();
+        int safeDays = Math.max(1, Math.min(365, days));
+        LocalDateTime startDate = LocalDate.now().minusDays(safeDays - 1).atStartOfDay();
         List<Object[]> rawStats = orderRepository.getDailyRevenuePlatform(startDate);
 
-        return mapToDailyRevenueList(rawStats, days);
+        return mapToDailyRevenueList(rawStats, safeDays);
     }
 
     /** Điểm trung bình thật của shop từ các đánh giá hiển thị; null nếu shop chưa có đánh giá. */

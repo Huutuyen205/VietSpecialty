@@ -7,14 +7,12 @@ import java.util.Locale;
 
 public final class MoneyUtils {
 
-    private static final DecimalFormat VND_FORMAT;
-
-    static {
+    private static final ThreadLocal<DecimalFormat> VND_FORMAT = ThreadLocal.withInitial(() -> {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.of("vi", "VN"));
         symbols.setGroupingSeparator('.');
         symbols.setDecimalSeparator(',');
-        VND_FORMAT = new DecimalFormat("#,##0", symbols);
-    }
+        return new DecimalFormat("#,##0", symbols);
+    });
 
     private MoneyUtils() {
         // Utility class
@@ -23,11 +21,11 @@ public final class MoneyUtils {
     /**
      * Định dạng tiền tệ VND: 125000 -> "125.000₫"
      */
-    public static synchronized String formatVnd(BigDecimal amount) {
+    public static String formatVnd(BigDecimal amount) {
         if (amount == null) {
             return "0₫";
         }
-        return VND_FORMAT.format(amount) + "₫";
+        return VND_FORMAT.get().format(amount) + "₫";
     }
 
     /**

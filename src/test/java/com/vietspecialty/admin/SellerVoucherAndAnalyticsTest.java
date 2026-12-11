@@ -3,7 +3,6 @@ package com.vietspecialty.admin;
 import com.vietspecialty.domain.entity.*;
 import com.vietspecialty.domain.enums.*;
 import com.vietspecialty.dto.request.ShopRegisterRequest;
-import com.vietspecialty.dto.request.ShopUpdateRequest;
 import com.vietspecialty.dto.request.VoucherCreateRequest;
 import com.vietspecialty.dto.response.DashboardSummaryResponse;
 import com.vietspecialty.dto.response.ShopResponse;
@@ -56,9 +55,6 @@ class SellerVoucherAndAnalyticsTest {
 
     @Autowired
     private ProductCommentService productCommentService;
-
-    @Autowired
-    private OrderService orderService;
 
     @Autowired
     private UserService userService;

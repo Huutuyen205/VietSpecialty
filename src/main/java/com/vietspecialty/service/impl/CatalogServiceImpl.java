@@ -1,5 +1,6 @@
 package com.vietspecialty.service.impl;
 
+import com.vietspecialty.config.CacheConfig;
 import com.vietspecialty.domain.entity.Category;
 import com.vietspecialty.domain.entity.Province;
 import com.vietspecialty.domain.entity.Region;
@@ -40,6 +41,7 @@ public class CatalogServiceImpl implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = CacheConfig.CACHE_PROVINCES, key = "#regionId == null ? 'all' : #regionId", unless = "#result.isEmpty()")
     public List<Province> getProvincesByRegionId(Integer regionId) {
         if (regionId == null) {
             return provinceRepository.findAllByOrderByNameAsc();
@@ -48,6 +50,7 @@ public class CatalogServiceImpl implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = CacheConfig.CACHE_PROVINCES, key = "'all'", unless = "#result.isEmpty()")
     public List<Province> getAllProvinces() {
         return provinceRepository.findAllByOrderByNameAsc();
     }

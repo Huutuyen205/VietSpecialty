@@ -17,6 +17,8 @@ public interface ShopService {
 
     ShopResponse getShopByOwnerId(Long ownerId);
 
+    ShopResponse getApprovedShopByOwnerId(Long ownerId);
+
     Shop getShopEntityById(Long id);
 
     ShopResponse registerShop(Long userId, ShopRegisterRequest request, MultipartFile logoFile);

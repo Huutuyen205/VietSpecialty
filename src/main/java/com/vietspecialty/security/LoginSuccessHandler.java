@@ -1,6 +1,5 @@
 package com.vietspecialty.security;
 
-import com.vietspecialty.domain.entity.ChatConversation;
 import com.vietspecialty.domain.entity.User;
 import com.vietspecialty.domain.enums.Role;
 import com.vietspecialty.repository.ChatConversationRepository;

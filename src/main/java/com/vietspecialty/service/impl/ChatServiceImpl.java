@@ -4,14 +4,14 @@ import com.vietspecialty.domain.entity.*;
 import com.vietspecialty.domain.enums.ChatIntent;
 import com.vietspecialty.domain.enums.ChatRole;
 import com.vietspecialty.domain.enums.ProductStatus;
+import com.vietspecialty.domain.enums.Role;
 import com.vietspecialty.dto.request.ChatRequest;
 import com.vietspecialty.dto.response.ChatResponse;
 import com.vietspecialty.dto.response.ProductCardResponse;
-import com.vietspecialty.exception.BusinessException;
-import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.mapper.ProductMapper;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.service.ChatService;
+import com.vietspecialty.service.ai.ChatGuardrails;
 import com.vietspecialty.service.ai.GeminiClient;
 import com.vietspecialty.service.ai.VietSpecialtyRagEngine;
 import com.vietspecialty.util.MoneyUtils;
@@ -36,7 +36,7 @@ public class ChatServiceImpl implements ChatService {
 
     private final GeminiClient geminiClient;
     private final VietSpecialtyRagEngine ragEngine;
-    private final com.vietspecialty.service.ai.ChatGuardrails guardrails;
+    private final ChatGuardrails guardrails;
     private final ChatConversationRepository chatConversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final ProductRepository productRepository;
@@ -46,6 +46,9 @@ public class ChatServiceImpl implements ChatService {
     private final UserRepository userRepository;
 
     private static final Pattern ORDER_CODE_PATTERN = Pattern.compile("(?i)\\b(VS|VSG|ORD)[0-9A-Z-]{4,20}\\b");
+    private static final Pattern NON_PHONE_CHARS = Pattern.compile("[^0-9+]");
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+    private static final Pattern NON_DIGITS_PATTERN = Pattern.compile("[^0-9]");
 
     @Override
     @Transactional
@@ -59,7 +62,7 @@ public class ChatServiceImpl implements ChatService {
 
         // 1. Lấy hoặc tạo ChatConversation. Nếu khóa hội thoại thuộc người khác (hoặc của tài khoản
         //    đã đăng nhập mà người gọi là khách), KHÔNG dùng lại và KHÔNG lộ lịch sử: cấp hội thoại mới.
-        ChatConversation existing = chatConversationRepository.findByChatKey(requestedKey).orElse(null);
+        ChatConversation existing = chatConversationRepository.findBasicByChatKey(requestedKey).orElse(null);
         String chatKey = requestedKey;
         if (existing != null && existing.getUser() != null
                 && (userId == null || !existing.getUser().getId().equals(userId))) {
@@ -103,7 +106,7 @@ public class ChatServiceImpl implements ChatService {
         String groundedReply;
 
         // 5. KIỂM TRA HÀNG RÀO KHUÔN KHỔ WEBSITE (OUT-OF-SCOPE GUARDRAIL)
-        Optional<com.vietspecialty.service.ai.ChatGuardrails.Result> guardResult = guardrails.evaluate(msg, allActiveProducts, activeVouchers);
+        Optional<ChatGuardrails.Result> guardResult = guardrails.evaluate(msg, allActiveProducts, activeVouchers);
         List<VietSpecialtyRagEngine.OutOfScopeCategory> outOfScopeCategories = ragEngine.detectOutOfScopeCategories(msg);
         if (guardResult.isPresent()) {
             intent = guardResult.get().intent();
@@ -309,36 +312,11 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private List<Product> loadAllActiveProductsInitialized() {
-        List<Product> products = productRepository.findAll((root, query, cb) ->
-                cb.equal(root.get("status"), ProductStatus.ACTIVE));
-        // Khởi tạo an toàn các quan hệ LAZY trong Transaction
-        for (Product p : products) {
-            if (p.getShop() != null) p.getShop().getName();
-            if (p.getProvince() != null) {
-                p.getProvince().getName();
-                if (p.getProvince().getRegion() != null) {
-                    p.getProvince().getRegion().getName();
-                }
-            }
-            if (p.getCategory() != null) p.getCategory().getName();
-            if (p.getImages() != null) p.getImages().size();
-        }
-        return products;
+        return productRepository.findAllByStatusWithDetails(ProductStatus.ACTIVE);
     }
 
     private List<Voucher> loadAllActiveVouchers() {
-        LocalDateTime now = LocalDateTime.now();
-        List<Voucher> vouchers = voucherRepository.findAll().stream()
-                .filter(v -> Boolean.TRUE.equals(v.getIsActive()))
-                .filter(v -> v.getEndAt() == null || v.getEndAt().isAfter(now))
-                .filter(v -> v.getUsageLimit() == null || v.getUsedCount() < v.getUsageLimit())
-                .toList();
-        for (Voucher v : vouchers) {
-            if (v.getShop() != null) {
-                v.getShop().getName();
-            }
-        }
-        return vouchers;
+        return voucherRepository.findAllActiveWithShop(LocalDateTime.now());
     }
 
     private List<Product> extractActiveProductContext(List<ChatMessage> recentMessages, List<Product> allActiveProducts) {
@@ -448,9 +426,9 @@ public class ChatServiceImpl implements ChatService {
         };
         // Khớp theo TỪ NGUYÊN VẸN (không khớp chuỗi con): "xin chao" không được coi là "chao" (cháo)
         String padded = " " + norm + " ";
-        String lower = " " + msg.toLowerCase() + " ";
+        String lower = " " + msg.toLowerCase(Locale.ROOT) + " ";
         for (String kw : keywords) {
-            if (!padded.contains(" " + kw + " ") && !padded.matches(".*[\\s,.;!?]" + java.util.regex.Pattern.quote(kw) + "[\\s,.;!?].*")) {
+            if (!containsKeywordWithBoundary(padded, kw)) {
                 continue;
             }
             // Từ dễ nhầm sau khi bỏ dấu: chỉ chấp nhận khi người dùng gõ có dấu đúng nghĩa đặc sản
@@ -469,6 +447,27 @@ public class ChatServiceImpl implements ChatService {
         return false;
     }
 
+    private static boolean containsKeywordWithBoundary(String padded, String kw) {
+        if (kw == null || kw.isEmpty()) {
+            return false;
+        }
+        int idx = padded.indexOf(kw);
+        while (idx >= 0) {
+            char before = idx > 0 ? padded.charAt(idx - 1) : ' ';
+            int afterIdx = idx + kw.length();
+            char after = afterIdx < padded.length() ? padded.charAt(afterIdx) : ' ';
+            if (isKeywordDelimiter(before) && isKeywordDelimiter(after)) {
+                return true;
+            }
+            idx = padded.indexOf(kw, idx + 1);
+        }
+        return false;
+    }
+
+    private static boolean isKeywordDelimiter(char ch) {
+        return Character.isWhitespace(ch) || ch == ',' || ch == '.' || ch == ';' || ch == '!' || ch == '?';
+    }
+
     /** Tin nhắn có chứa SĐT người nhận (bỏ khoảng trắng, dấu chấm, +84): coi là đã xác minh. */
     private static boolean messageContainsPhone(String msg, String receiverPhone) {
         if (receiverPhone == null || receiverPhone.isBlank()) {
@@ -478,18 +477,18 @@ public class ChatServiceImpl implements ChatService {
         if (wanted.length() < 9) {
             return false;
         }
-        String digits = msg.replaceAll("[^0-9+]", " ");
-        for (String token : digits.split("\\s+")) {
+        String digits = NON_PHONE_CHARS.matcher(msg).replaceAll(" ");
+        for (String token : WHITESPACE_PATTERN.split(digits)) {
             if (!token.isBlank() && normalizePhone(token).equals(wanted)) {
                 return true;
             }
         }
         // Số viết liền kiểu "0912 345 678": gộp các nhóm chữ số liền kề
-        return normalizePhone(msg.replaceAll("[^0-9+]", "")).contains(wanted);
+        return normalizePhone(NON_PHONE_CHARS.matcher(msg).replaceAll("")).contains(wanted);
     }
 
     private static String normalizePhone(String phone) {
-        String d = phone.replaceAll("[^0-9]", "");
+        String d = NON_DIGITS_PATTERN.matcher(phone).replaceAll("");
         return d.startsWith("84") && d.length() >= 11 ? "0" + d.substring(2) : d;
     }
 
@@ -513,7 +512,7 @@ public class ChatServiceImpl implements ChatService {
                 if (o.getShop() != null) o.getShop().getName();
                 if (o.getUser() != null) o.getUser().getId();
                 boolean owner = user != null && ((o.getUser() != null && o.getUser().getId().equals(user.getId()))
-                        || user.getRole() == com.vietspecialty.domain.enums.Role.ADMIN);
+                        || user.getRole() == Role.ADMIN);
                 // Chỉ chủ đơn (hoặc admin) hoặc người xác minh được SĐT người nhận mới thấy thông tin; còn lại
                 // nhận cùng một câu trả lời với mã không tồn tại để không dò được mã đơn hợp lệ.
                 if (owner || messageContainsPhone(msg, o.getReceiverPhone())) {

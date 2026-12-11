@@ -3,7 +3,9 @@ package com.vietspecialty.service.ai;
 import com.vietspecialty.domain.entity.Product;
 import com.vietspecialty.domain.entity.Voucher;
 import com.vietspecialty.domain.enums.ChatIntent;
+import com.vietspecialty.util.MoneyUtils;
 import com.vietspecialty.util.VietnameseTextUtils;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -17,7 +19,7 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Component
-@lombok.RequiredArgsConstructor
+@RequiredArgsConstructor
 public class ChatGuardrails {
 
     private final VietSpecialtyRagEngine ragEngine;
@@ -35,6 +37,9 @@ public class ChatGuardrails {
     }
 
     private static final Pattern GREETING_HEAD = Pattern.compile("^(xin chao|chao|hello|helo|hi|hey|alo|hallo)\\b");
+    private static final Pattern NORM_CLEAN_PATTERN = Pattern.compile("[^a-z0-9+\\-*/=.,%\\s]");
+    private static final Pattern MULTI_SPACE_PATTERN = Pattern.compile("\\s+");
+    private static final Set<String> FIRST_PERSON_WORDS = Set.of("toi", "minh", "em", "tui", "t", "con");
     private static final Set<String> GREETING_FILLERS = Set.of(
             "ban", "shop", "ad", "admin", "nhe", "nha", "a", "oi", "bot", "minh", "em", "anh", "chi",
             "vietspecialty", "tro", "ly", "ai", "buoi", "sang", "trua", "chieu", "toi", "moi", "nguoi",
@@ -46,8 +51,8 @@ public class ChatGuardrails {
         if (message == null || message.isBlank()) {
             return Optional.empty();
         }
-        String norm = VietnameseTextUtils.normalizeSearchText(message)
-                .replaceAll("[^a-z0-9+\\-*/=.,%\\s]", " ").replaceAll("\\s+", " ").trim();
+        String cleanedNorm = NORM_CLEAN_PATTERN.matcher(VietnameseTextUtils.normalizeSearchText(message)).replaceAll(" ");
+        String norm = MULTI_SPACE_PATTERN.matcher(cleanedNorm).replaceAll(" ").trim();
 
         if (asksForInternalsOrPrivateData(norm)) {
             return Optional.of(Result.of(
@@ -130,8 +135,9 @@ public class ChatGuardrails {
         if (!sad) {
             return Optional.empty();
         }
-        boolean firstPerson = Arrays.stream(norm.split("\\s+")).anyMatch(t -> Set.of("toi", "minh", "em", "tui", "t", "con").contains(t));
-        boolean commerce = Arrays.stream(norm.split("\\s+")).anyMatch(COMMERCE_WORDS::contains)
+        String[] normTokens = MULTI_SPACE_PATTERN.split(norm);
+        boolean firstPerson = Arrays.stream(normTokens).anyMatch(FIRST_PERSON_WORDS::contains);
+        boolean commerce = Arrays.stream(normTokens).anyMatch(COMMERCE_WORDS::contains)
                 || ragEngine.extractBudgetFilter(norm).hasConstraint();
         if (!firstPerson || commerce) {
             return Optional.empty();
@@ -205,8 +211,6 @@ public class ChatGuardrails {
 
     // ------------------------------------------------------------------ Nhiều ý trong một tin
 
-    private static final Pattern ORDER_CODE_IN_TEXT = Pattern.compile("(?i)\\b(VS|VSG|ORD)[0-9A-Z-]{4,20}\\b");
-
     /** Hướng dẫn hủy đơn đúng cách (mình không thể hủy thay qua chat). */
     Optional<Result> cancelGuidance(String norm) {
         if (!(norm.contains("huy don") || norm.contains("huy hang") || norm.contains("huy dat") || norm.contains("huy luon"))) {
@@ -246,10 +250,10 @@ public class ChatGuardrails {
         }
         StringBuilder sb = new StringBuilder();
         if (ship) {
-            sb.append("**Shipping fee:** standard delivery is **").append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.standardFee()))
+            sb.append("**Shipping fee:** standard delivery is **").append(MoneyUtils.formatVnd(sh.standardFee()))
                     .append(" per parcel** (each shop ships separately). It is **free** when the items from one shop total at least **")
-                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.freeThreshold())).append("**. Express delivery costs **")
-                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(sh.expressFee())).append(" per parcel**. ")
+                    .append(MoneyUtils.formatVnd(sh.freeThreshold())).append("**. Express delivery costs **")
+                    .append(MoneyUtils.formatVnd(sh.expressFee())).append(" per parcel**. ")
                     .append("Delivery usually takes 1-2 days within the same province and 2-4 days nationwide.\n\n");
         }
         if (refund) {
@@ -445,7 +449,7 @@ public class ChatGuardrails {
             sb.append("Sure! Here are some specialties currently available on **VietSpecialty**:\n\n");
             for (Product p : products) {
                 sb.append("● **").append(p.getName()).append("** — ")
-                        .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
+                        .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
                 if (p.getProvince() != null) {
                     sb.append(" (").append(p.getProvince().getName()).append(")");
                 }
@@ -622,7 +626,7 @@ public class ChatGuardrails {
             labels.add("cay");
         }
         if (budget.maxPrice() != null) {
-            labels.add("dưới " + com.vietspecialty.util.MoneyUtils.formatVnd(budget.maxPrice()));
+            labels.add("dưới " + MoneyUtils.formatVnd(budget.maxPrice()));
         }
         for (List<String> t : exclusions) {
             labels.add("không " + String.join(" ", t));
@@ -653,7 +657,7 @@ public class ChatGuardrails {
     private void appendProductLines(StringBuilder sb, List<Product> products) {
         for (Product p : products) {
             sb.append("● **").append(p.getName()).append("** — ")
-                    .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
+                    .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
             if (p.getProvince() != null) {
                 sb.append(" (").append(p.getProvince().getName()).append(")");
             }
@@ -732,7 +736,7 @@ public class ChatGuardrails {
                 sb.append("\n\nNếu bạn thích hương vị tương tự, đây là sản phẩm **chế biến** đang có trên sàn (không phải hàng tươi):\n");
                 for (Product p : alternatives) {
                     sb.append("● **").append(p.getName()).append("** — ")
-                            .append(com.vietspecialty.util.MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("\n");
+                            .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("\n");
                 }
             }
             return Optional.of(new Result(sb.toString().trim(), ChatIntent.PRODUCT_ADVICE, alternatives));

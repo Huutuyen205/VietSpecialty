@@ -34,6 +34,8 @@ public interface OrderService {
 
     Page<OrderSummaryResponse> getSellerOrders(Long shopId, OrderStatus status, String search, Pageable pageable);
 
+    Page<OrderSummaryResponse> getSellerRevenueOrders(Long shopId, Pageable pageable);
+
     void confirmSellerOrder(Long orderId, Long shopId);
 
     void shipSellerOrder(Long orderId, Long shopId, String carrierName, String trackingCode);

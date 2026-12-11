@@ -3,9 +3,6 @@ package com.vietspecialty.domain.enums;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
-import java.util.EnumSet;
-import java.util.Set;
-
 @Getter
 @RequiredArgsConstructor
 public enum OrderStatus {

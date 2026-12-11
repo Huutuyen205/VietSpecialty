@@ -1,5 +1,6 @@
 package com.vietspecialty.util;
 
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.crypto.Mac;
@@ -27,11 +28,7 @@ public final class VnpaySigner {
             hmac512.init(secretKey);
             byte[] dataBytes = data.getBytes(StandardCharsets.UTF_8);
             byte[] result = hmac512.doFinal(dataBytes);
-            StringBuilder sb = new StringBuilder(2 * result.length);
-            for (byte b : result) {
-                sb.append(String.format("%02x", b & 0xff));
-            }
-            return sb.toString();
+            return HexFormat.of().formatHex(result);
         } catch (Exception ex) {
             log.error("Failed to generate HMAC-SHA512 signature for VNPay", ex);
             return "";
@@ -39,51 +36,47 @@ public final class VnpaySigner {
     }
 
     /**
+     * Thu thập các tham số query từ HttpServletRequest thành Map đơn trị cho VNPay.
+     */
+    public static Map<String, String> extractParams(HttpServletRequest request) {
+        Map<String, String> params = new HashMap<>();
+        request.getParameterMap().forEach((k, v) -> {
+            if (v != null && v.length > 0) {
+                params.put(k, v[0]);
+            }
+        });
+        return params;
+    }
+
+    /**
      * Tạo chuỗi query string đã sắp xếp theo thứ tự alphabet của key và mã hóa URL.
      */
     public static String buildQueryString(Map<String, String> params) {
-        List<String> fieldNames = new ArrayList<>(params.keySet());
-        Collections.sort(fieldNames);
-
-        StringBuilder sb = new StringBuilder();
-        Iterator<String> itr = fieldNames.iterator();
-        while (itr.hasNext()) {
-            String fieldName = itr.next();
-            String fieldValue = params.get(fieldName);
-            if (fieldValue != null && !fieldValue.isBlank()) {
-                sb.append(URLEncoder.encode(fieldName, StandardCharsets.US_ASCII));
-                sb.append('=');
-                sb.append(URLEncoder.encode(fieldValue, StandardCharsets.US_ASCII));
-                if (itr.hasNext()) {
-                    sb.append('&');
-                }
-            }
-        }
-        return sb.toString();
+        return joinSortedParams(params, true);
     }
 
     /**
      * Tạo chuỗi hash data (nối các key=value bằng & trước khi ký HMAC).
      */
     public static String buildHashData(Map<String, String> params) {
+        return joinSortedParams(params, false);
+    }
+
+    private static String joinSortedParams(Map<String, String> params, boolean encodeKey) {
         List<String> fieldNames = new ArrayList<>(params.keySet());
         Collections.sort(fieldNames);
 
-        StringBuilder sb = new StringBuilder();
-        Iterator<String> itr = fieldNames.iterator();
-        while (itr.hasNext()) {
-            String fieldName = itr.next();
+        StringJoiner joiner = new StringJoiner("&");
+        for (String fieldName : fieldNames) {
             String fieldValue = params.get(fieldName);
             if (fieldValue != null && !fieldValue.isBlank()) {
-                sb.append(fieldName);
-                sb.append('=');
-                sb.append(URLEncoder.encode(fieldValue, StandardCharsets.US_ASCII));
-                if (itr.hasNext()) {
-                    sb.append('&');
-                }
+                String encodedKey = encodeKey
+                        ? URLEncoder.encode(fieldName, StandardCharsets.US_ASCII)
+                        : fieldName;
+                joiner.add(encodedKey + "=" + URLEncoder.encode(fieldValue, StandardCharsets.US_ASCII));
             }
         }
-        return sb.toString();
+        return joiner.toString();
     }
 }
 

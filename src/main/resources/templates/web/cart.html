@@ -75,6 +75,7 @@
                         <div class="flex items-start gap-3.5 flex-1 min-w-0">
                             <img th:src="${item.primaryImageUrl != null ? item.primaryImageUrl : '/images/demo/placeholder.svg'}"
                                  th:alt="${item.productName}"
+                                 loading="lazy"
                                  class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-line bg-surface-muted shrink-0 shadow-2xs">
                             
                             <div class="space-y-1">

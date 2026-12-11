@@ -7,10 +7,10 @@ import com.vietspecialty.repository.OrderRepository;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.OrderService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
@@ -37,7 +37,7 @@ public class AdminRefundController {
             @RequestParam(defaultValue = "15") int size,
             Model model
     ) {
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Pageable pageable = PaginationUtils.pageRequest(page, size);
         Page<Order> refundOrders;
         if (status != null) {
             refundOrders = orderRepository.findByPaymentStatusOrderByCreatedAtDesc(status, pageable);

@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping({"/api/chat", "/api/chatbot"})
@@ -55,7 +54,7 @@ public class ChatApiController {
             return ResponseEntity.ok(ApiResponse.success(List.of()));
         }
 
-        var convOpt = conversationRepository.findByChatKey(chatKey.trim());
+        var convOpt = conversationRepository.findBasicByChatKey(chatKey.trim());
         if (convOpt.isEmpty()) {
             return ResponseEntity.ok(ApiResponse.success(List.of()));
         }
@@ -88,7 +87,7 @@ public class ChatApiController {
 
         Map<Long, ProductCardResponse> productCardMap = new HashMap<>();
         if (!allProductIds.isEmpty()) {
-            List<Product> products = productRepository.findAllById(allProductIds);
+            List<Product> products = productRepository.findAllWithDetailsByIds(allProductIds);
             for (Product p : products) {
                 productCardMap.put(p.getId(), ProductMapper.toCardResponse(p));
             }

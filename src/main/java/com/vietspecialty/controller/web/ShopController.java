@@ -5,6 +5,7 @@ import com.vietspecialty.dto.response.ProductCardResponse;
 import com.vietspecialty.dto.response.ShopResponse;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
+import com.vietspecialty.repository.ProductRepository;
 import com.vietspecialty.service.CatalogService;
 import com.vietspecialty.service.ProductService;
 import com.vietspecialty.service.ShopService;
@@ -28,7 +29,7 @@ public class ShopController {
     private final ShopService shopService;
     private final ProductService productService;
     private final CatalogService catalogService;
-    private final com.vietspecialty.repository.ProductRepository productRepository;
+    private final ProductRepository productRepository;
 
     @GetMapping("/shops/{slug}")
     public Object shopDetail(

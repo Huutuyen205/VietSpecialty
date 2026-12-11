@@ -12,10 +12,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
@@ -42,23 +44,32 @@ public class LocalStorageService implements StorageService {
             String originalFilename = file.getOriginalFilename();
             String extension = ".jpg";
             if (originalFilename != null && originalFilename.lastIndexOf('.') != -1) {
-                String rawExt = originalFilename.substring(originalFilename.lastIndexOf('.')).toLowerCase();
+                String rawExt = originalFilename.substring(originalFilename.lastIndexOf('.')).toLowerCase(Locale.ROOT);
                 if (rawExt.equals(".png") || rawExt.equals(".webp") || rawExt.equals(".jpeg") || rawExt.equals(".jpg")) {
                     extension = rawExt;
                 }
             }
 
-            // 3. Tạo thư mục lưu trữ nếu chưa có
+            // 3. Tạo thư mục lưu trữ nếu chưa có và chặn Path Traversal
+            Path baseDir = Paths.get(appProperties.getStorage().getLocalDir()).toAbsolutePath().normalize();
             String subFolder = (folder != null && !folder.isBlank()) ? folder.trim() : "common";
-            Path targetDir = Paths.get(appProperties.getStorage().getLocalDir(), subFolder).toAbsolutePath().normalize();
+            Path targetDir = baseDir.resolve(subFolder).normalize();
+            if (!targetDir.startsWith(baseDir)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thư mục lưu trữ không hợp lệ");
+            }
             if (!Files.exists(targetDir)) {
                 Files.createDirectories(targetDir);
             }
 
             // 4. Lưu tệp với UUID duy nhất
             String fileName = UUID.randomUUID() + extension;
-            Path targetFilePath = targetDir.resolve(fileName);
-            Files.copy(file.getInputStream(), targetFilePath, StandardCopyOption.REPLACE_EXISTING);
+            Path targetFilePath = targetDir.resolve(fileName).normalize();
+            if (!targetFilePath.startsWith(targetDir)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Đường dẫn tệp không hợp lệ");
+            }
+            try (InputStream inputStream = file.getInputStream()) {
+                Files.copy(inputStream, targetFilePath, StandardCopyOption.REPLACE_EXISTING);
+            }
 
             log.info("Saved image locally to: {}", targetFilePath);
 
@@ -79,7 +90,12 @@ public class LocalStorageService implements StorageService {
 
         try {
             String relativePath = imageUrl.substring("/uploads/".length());
-            Path filePath = Paths.get(appProperties.getStorage().getLocalDir(), relativePath).toAbsolutePath().normalize();
+            Path baseDir = Paths.get(appProperties.getStorage().getLocalDir()).toAbsolutePath().normalize();
+            Path filePath = baseDir.resolve(relativePath).normalize();
+            if (!filePath.startsWith(baseDir)) {
+                log.warn("Blocked path traversal attempt in deleteImage: {}", imageUrl);
+                return;
+            }
             if (Files.exists(filePath)) {
                 Files.delete(filePath);
                 log.info("Deleted local image file: {}", filePath);

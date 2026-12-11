@@ -7,7 +7,6 @@ import com.vietspecialty.domain.enums.*;
 import com.vietspecialty.dto.request.*;
 import com.vietspecialty.dto.response.*;
 import com.vietspecialty.exception.BusinessException;
-import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.*;
@@ -27,9 +26,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,9 +71,6 @@ class ComprehensiveMasterTestCasesE2ETest {
     private ProvinceRepository provinceRepository;
 
     @Autowired
-    private RegionRepository regionRepository;
-
-    @Autowired
     private CategoryRepository categoryRepository;
 
     @Autowired
@@ -90,12 +84,6 @@ class ComprehensiveMasterTestCasesE2ETest {
 
     @Autowired
     private OrderItemRepository orderItemRepository;
-
-    @Autowired
-    private VoucherRepository voucherRepository;
-
-    @Autowired
-    private ReviewRepository reviewRepository;
 
     @Autowired
     private ProductCommentRepository productCommentRepository;
@@ -116,19 +104,7 @@ class ComprehensiveMasterTestCasesE2ETest {
     private VoucherService voucherService;
 
     @Autowired
-    private ReviewService reviewService;
-
-    @Autowired
-    private UserService userService;
-
-    @Autowired
     private AddressService addressService;
-
-    @Autowired
-    private AuthService authService;
-
-    @Autowired
-    private ChatService chatService;
 
     @Autowired
     private PasswordEncoder passwordEncoder;

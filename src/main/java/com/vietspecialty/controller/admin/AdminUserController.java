@@ -10,10 +10,10 @@ import com.vietspecialty.repository.UserRepository;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.UserService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
@@ -46,7 +46,7 @@ public class AdminUserController {
                 : ((q != null && !q.isBlank()) ? q.trim()
                 : ((search != null && !search.isBlank()) ? search.trim() : null));
 
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Pageable pageable = PaginationUtils.pageRequest(page, size);
         Page<UserResponse> users = userRepository.searchUsers(finalKeyword, role, status, pageable)
                 .map(UserMapper::toResponse);
 

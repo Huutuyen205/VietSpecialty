@@ -1,7 +1,6 @@
 package com.vietspecialty.controller.web;
 
 import com.vietspecialty.domain.enums.ProductStatus;
-import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.dto.request.ProductCreateRequest;
 import com.vietspecialty.dto.request.ProductUpdateRequest;
 import com.vietspecialty.dto.response.ProductCardResponse;
@@ -14,11 +13,11 @@ import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.CatalogService;
 import com.vietspecialty.service.ProductService;
 import com.vietspecialty.service.ShopService;
+import com.vietspecialty.util.PaginationUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
@@ -41,14 +40,6 @@ public class SellerProductController {
     private final ShopService shopService;
     private final CatalogService catalogService;
 
-    private ShopResponse requireApprovedShop(Long userId) {
-        ShopResponse shop = shopService.getShopByOwnerId(userId);
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
-        return shop;
-    }
-
     @GetMapping
     public String listProducts(
             @CurrentUser CustomUserDetails userDetails,
@@ -58,10 +49,10 @@ public class SellerProductController {
             @RequestParam(defaultValue = "10") int size,
             Model model
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
         ProductStatus parsedStatus = parseProductStatus(status);
         Page<ProductCardResponse> products = productService.getSellerProducts(
-                shop.id(), keyword, parsedStatus, PageRequest.of(Math.max(0, page), Math.max(1, size), Sort.by(Sort.Direction.DESC, "createdAt"))
+                shop.id(), keyword, parsedStatus, PaginationUtils.pageRequest(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
 
         model.addAttribute("shop", shop);
@@ -90,7 +81,7 @@ public class SellerProductController {
 
     @GetMapping({"/create", "/new"})
     public String createProductForm(@CurrentUser CustomUserDetails userDetails, Model model) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         model.addAttribute("shop", shop);
         model.addAttribute("productRequest", new ProductCreateRequest("", "", "", null, null, "", null, "", "", "", null, null, null));
@@ -111,7 +102,7 @@ public class SellerProductController {
             Model model,
             RedirectAttributes redirectAttributes
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         if (bindingResult.hasErrors()) {
             model.addAttribute("shop", shop);
@@ -143,12 +134,12 @@ public class SellerProductController {
             @PathVariable Long id,
             Model model
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
         ProductDetailResponse product = productService.getProductById(id);
 
         // Chống IDOR: kiểm tra sản phẩm thuộc shop
         if (product.shop() == null || !product.shop().id().equals(shop.id())) {
-            throw new BusinessException(com.vietspecialty.exception.ErrorCode.ACCESS_DENIED);
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
         }
 
         Integer provinceId = product.province() != null ? product.province().id() : null;
@@ -191,7 +182,7 @@ public class SellerProductController {
             Model model,
             RedirectAttributes redirectAttributes
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         if (bindingResult.hasErrors()) {
             model.addAttribute("shop", shop);
@@ -225,7 +216,7 @@ public class SellerProductController {
             @PathVariable Long id,
             RedirectAttributes redirectAttributes
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
         productService.toggleProductStatus(shop.id(), id);
         redirectAttributes.addFlashAttribute("successMessage", "Đã cập nhật trạng thái hiển thị của sản phẩm!");
         return "redirect:/seller/products";
@@ -237,7 +228,7 @@ public class SellerProductController {
             @PathVariable Long id,
             RedirectAttributes redirectAttributes
     ) {
-        ShopResponse shop = requireApprovedShop(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
         productService.deleteProduct(shop.id(), id);
         redirectAttributes.addFlashAttribute("successMessage", "Đã xóa sản phẩm khỏi danh mục gian hàng!");
         return "redirect:/seller/products";

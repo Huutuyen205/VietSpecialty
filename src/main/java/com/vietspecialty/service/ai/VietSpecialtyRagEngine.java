@@ -54,6 +54,30 @@ public class VietSpecialtyRagEngine {
     private static final Pattern QUANTITY_FALLBACK_PATTERN = Pattern.compile(
             "(?i)\\b(?:lấy|mua|đặt)\\s+(\\d{1,3})\\b"
     );
+    private static final Pattern CALC_WORD_QUANTITY_PATTERN = Pattern.compile(
+            "\\b(hai|ba|bon|nam|sau|bay|tam|chin|muoi)\\s+(hop|goi|chai|tui|hu|binh|qua)\\b"
+    );
+    private static final Pattern EXPLICIT_VOUCHER_CODE_PATTERN = Pattern.compile(
+            "(?i)(?:áp\\s*dụng\\s*mã|áp\\s*mã|nhập\\s*mã|dùng\\s*mã|mã\\s*voucher)\\s*:?\\s*([A-Za-z0-9_-]{4,30})"
+    );
+    private static final Set<String> STOP_WORDS = Set.of(
+            "giup", "minh", "cho", "hoi", "muon", "tim", "mon", "nao", "nhung", "cua", "tren", "san", "voi", "nhu", "the", "hay", "con", "khong"
+    );
+    private static final Set<String> NON_VOUCHER_CODE_WORDS = Set.of(
+            "giam", "khuyen", "uu", "nao", "nay", "moi", "cua", "cho", "shop", "san", "duoc", "khong"
+    );
+    private static final List<Map.Entry<Pattern, Integer>> WORD_NUMBER_QUANTITY_PATTERNS = List.of(
+            Map.entry(Pattern.compile("\\bmuoi\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 10),
+            Map.entry(Pattern.compile("\\bchin\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 9),
+            Map.entry(Pattern.compile("\\btam\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 8),
+            Map.entry(Pattern.compile("\\bbay\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 7),
+            Map.entry(Pattern.compile("\\bsau\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 6),
+            Map.entry(Pattern.compile("\\bnam\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 5),
+            Map.entry(Pattern.compile("\\bbon\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 4),
+            Map.entry(Pattern.compile("\\bba\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 3),
+            Map.entry(Pattern.compile("\\bhai\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 2),
+            Map.entry(Pattern.compile("\\bmot\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b"), 1)
+    );
 
     public record BudgetFilter(BigDecimal minPrice, BigDecimal maxPrice) {
         public boolean hasConstraint() {
@@ -330,9 +354,8 @@ public class VietSpecialtyRagEngine {
         wordNumbers.put("hai", 2);
         wordNumbers.put("mot", 1);
 
-        for (Map.Entry<String, Integer> entry : wordNumbers.entrySet()) {
-            Pattern p = Pattern.compile("\\b" + entry.getKey() + "\\s+(?:hop|goi|chai|tui|hu|binh|qua|bo|phan|mon)\\b");
-            if (p.matcher(norm).find()) {
+        for (Map.Entry<Pattern, Integer> entry : WORD_NUMBER_QUANTITY_PATTERNS) {
+            if (entry.getKey().matcher(norm).find()) {
                 return entry.getValue();
             }
         }
@@ -346,10 +369,11 @@ public class VietSpecialtyRagEngine {
     public boolean isCalculationQuestion(String message) {
         if (message == null || message.isBlank()) return false;
         String norm = VietnameseTextUtils.normalizeSearchText(message);
+        String lowerMsg = message.toLowerCase(Locale.ROOT);
 
-        boolean hasQuantityExpr = QUANTITY_DIGIT_PATTERN.matcher(message.toLowerCase()).find()
-                || QUANTITY_FALLBACK_PATTERN.matcher(message.toLowerCase()).find()
-                || Pattern.compile("\\b(hai|ba|bon|nam|sau|bay|tam|chin|muoi)\\s+(hop|goi|chai|tui|hu|binh|qua)\\b").matcher(norm).find();
+        boolean hasQuantityExpr = QUANTITY_DIGIT_PATTERN.matcher(lowerMsg).find()
+                || QUANTITY_FALLBACK_PATTERN.matcher(lowerMsg).find()
+                || CALC_WORD_QUANTITY_PATTERN.matcher(norm).find();
 
         boolean hasMoneyCalcExpr = containsAnyWord(norm,
                 "tong bao nhieu", "het bao nhieu", "bao nhieu tien", "tinh tien",
@@ -1670,7 +1694,7 @@ public class VietSpecialtyRagEngine {
     }
 
     private boolean isStopWord(String token) {
-        return Set.of("giup", "minh", "cho", "hoi", "muon", "tim", "mon", "nao", "nhung", "cua", "tren", "san", "voi", "nhu", "the", "hay", "con", "khong").contains(token);
+        return STOP_WORDS.contains(token);
     }
 
     private RequestedVoucherMatch detectRequestedVoucher(String userMessage, List<Voucher> activeVouchers) {
@@ -1678,28 +1702,45 @@ public class VietSpecialtyRagEngine {
             return null;
         }
         if (activeVouchers != null) {
+            String upperMsg = userMessage.toUpperCase(Locale.ROOT);
             for (Voucher v : activeVouchers) {
                 if (v.getCode() == null || v.getCode().isBlank()) continue;
-                Pattern p = Pattern.compile("(?i)(?:^|[^A-Za-z0-9_-])" + Pattern.quote(v.getCode().trim()) + "(?:$|[^A-Za-z0-9_-])");
-                if (p.matcher(userMessage).find()) {
-                    return new RequestedVoucherMatch(v, v.getCode().trim().toUpperCase());
+                String code = v.getCode().trim().toUpperCase(Locale.ROOT);
+                if (containsCodeBoundary(upperMsg, code)) {
+                    return new RequestedVoucherMatch(v, code);
                 }
             }
         }
-        Pattern explicitCodePattern = Pattern.compile("(?i)(?:áp\\s*dụng\\s*mã|áp\\s*mã|nhập\\s*mã|dùng\\s*mã|mã\\s*voucher)\\s*:?\\s*([A-Za-z0-9_-]{4,30})");
-        Matcher m = explicitCodePattern.matcher(userMessage);
+        Matcher m = EXPLICIT_VOUCHER_CODE_PATTERN.matcher(userMessage);
         if (m.find()) {
             String token = m.group(1).trim();
             String normToken = VietnameseTextUtils.normalizeSearchText(token);
-            Set<String> nonCodeWords = Set.of("giam", "khuyen", "uu", "nao", "nay", "moi", "cua", "cho", "shop", "san", "duoc", "khong");
             boolean looksLikeCode = token.chars().anyMatch(Character::isDigit)
-                    || token.equals(token.toUpperCase())
-                    || !nonCodeWords.contains(normToken);
-            if (looksLikeCode && !nonCodeWords.contains(normToken)) {
-                return new RequestedVoucherMatch(null, token.toUpperCase());
+                    || token.equals(token.toUpperCase(Locale.ROOT))
+                    || !NON_VOUCHER_CODE_WORDS.contains(normToken);
+            if (looksLikeCode && !NON_VOUCHER_CODE_WORDS.contains(normToken)) {
+                return new RequestedVoucherMatch(null, token.toUpperCase(Locale.ROOT));
             }
         }
         return null;
+    }
+
+    private static boolean containsCodeBoundary(String upperText, String upperCode) {
+        int idx = upperText.indexOf(upperCode);
+        while (idx >= 0) {
+            boolean leftOk = (idx == 0) || !isCodeChar(upperText.charAt(idx - 1));
+            int endIdx = idx + upperCode.length();
+            boolean rightOk = (endIdx == upperText.length()) || !isCodeChar(upperText.charAt(endIdx));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            idx = upperText.indexOf(upperCode, idx + 1);
+        }
+        return false;
+    }
+
+    private static boolean isCodeChar(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
     }
 
     private record RequestedVoucherMatch(Voucher voucher, String rawCode) {}

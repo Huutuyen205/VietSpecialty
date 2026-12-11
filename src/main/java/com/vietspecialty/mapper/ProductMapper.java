@@ -15,17 +15,21 @@ public final class ProductMapper {
         // Utility class
     }
 
+    public static String resolvePrimaryImageUrl(Product p) {
+        if (p == null || p.getImages() == null || p.getImages().isEmpty()) {
+            return null;
+        }
+        return p.getImages().stream()
+                .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
+                .findFirst()
+                .map(ProductImage::getImageUrl)
+                .orElse(p.getImages().get(0).getImageUrl());
+    }
+
     public static ProductCardResponse toCardResponse(Product p) {
         if (p == null) return null;
 
-        String primaryImage = null;
-        if (p.getImages() != null && !p.getImages().isEmpty()) {
-            primaryImage = p.getImages().stream()
-                    .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
-                    .findFirst()
-                    .map(ProductImage::getImageUrl)
-                    .orElse(p.getImages().get(0).getImageUrl());
-        }
+        String primaryImage = resolvePrimaryImageUrl(p);
 
         String provinceName = p.getProvince() != null ? p.getProvince().getName() : null;
         String provinceSlug = p.getProvince() != null ? p.getProvince().getSlug() : null;

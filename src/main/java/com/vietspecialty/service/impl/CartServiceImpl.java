@@ -2,7 +2,6 @@ package com.vietspecialty.service.impl;
 
 import com.vietspecialty.domain.entity.CartItem;
 import com.vietspecialty.domain.entity.Product;
-import com.vietspecialty.domain.entity.ProductImage;
 import com.vietspecialty.domain.entity.Shop;
 import com.vietspecialty.domain.entity.User;
 import com.vietspecialty.domain.enums.ProductStatus;
@@ -12,6 +11,7 @@ import com.vietspecialty.dto.response.CartSummaryResponse;
 import com.vietspecialty.dto.response.ShopCartGroupResponse;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
+import com.vietspecialty.mapper.ProductMapper;
 import com.vietspecialty.repository.CartItemRepository;
 import com.vietspecialty.repository.ProductRepository;
 import com.vietspecialty.repository.UserRepository;
@@ -178,14 +178,7 @@ public class CartServiceImpl implements CartService {
                 int qty = ci.getQuantity();
                 BigDecimal subtotal = price.multiply(BigDecimal.valueOf(qty));
 
-                String primaryImg = null;
-                if (p.getImages() != null && !p.getImages().isEmpty()) {
-                    primaryImg = p.getImages().stream()
-                            .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
-                            .findFirst()
-                            .map(ProductImage::getImageUrl)
-                            .orElse(p.getImages().get(0).getImageUrl());
-                }
+                String primaryImg = ProductMapper.resolvePrimaryImageUrl(p);
 
                 boolean isOutOfStock = p.getStock() <= 0 || p.getStatus() != ProductStatus.ACTIVE;
 

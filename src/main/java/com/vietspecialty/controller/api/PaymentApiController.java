@@ -1,6 +1,7 @@
 package com.vietspecialty.controller.api;
 
 import com.vietspecialty.service.VnpayService;
+import com.vietspecialty.util.VnpaySigner;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -9,7 +10,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.HashMap;
 import java.util.Map;
 
 @Slf4j
@@ -22,14 +22,7 @@ public class PaymentApiController {
 
     @GetMapping("/ipn")
     public ResponseEntity<Map<String, String>> vnpayIpn(HttpServletRequest request) {
-        Map<String, String> params = new HashMap<>();
-        Map<String, String[]> requestParams = request.getParameterMap();
-        for (String key : requestParams.keySet()) {
-            String[] values = requestParams.get(key);
-            if (values != null && values.length > 0) {
-                params.put(key, values[0]);
-            }
-        }
+        Map<String, String> params = VnpaySigner.extractParams(request);
 
         Map<String, String> response = vnpayService.processIpn(params);
         return ResponseEntity.ok(response);

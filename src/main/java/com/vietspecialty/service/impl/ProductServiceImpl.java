@@ -12,7 +12,6 @@ import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.mapper.ProductMapper;
 import com.vietspecialty.repository.CategoryRepository;
-import com.vietspecialty.repository.ProductImageRepository;
 import com.vietspecialty.repository.ProductRepository;
 import com.vietspecialty.repository.ProvinceRepository;
 import com.vietspecialty.repository.ShopRepository;
@@ -24,6 +23,7 @@ import com.vietspecialty.util.VietnameseTextUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -34,7 +34,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -42,12 +44,39 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class ProductServiceImpl implements ProductService {
 
+    private static final int MAX_LIST_LIMIT = 48;
+
     private final ProductRepository productRepository;
-    private final ProductImageRepository productImageRepository;
     private final ShopRepository shopRepository;
     private final ProvinceRepository provinceRepository;
     private final CategoryRepository categoryRepository;
     private final StorageService storageService;
+
+    private static int clampLimit(int limit) {
+        return Math.max(1, Math.min(MAX_LIST_LIMIT, limit));
+    }
+
+    private List<ProductCardResponse> mapProductList(List<Product> products) {
+        if (products == null || products.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = products.stream().map(Product::getId).toList();
+        Map<Long, Product> detailedById = new HashMap<>(ids.size() * 2);
+        for (Product p : productRepository.findAllWithDetailsByIds(ids)) {
+            detailedById.put(p.getId(), p);
+        }
+        return ids.stream()
+                .map(id -> ProductMapper.toCardResponse(detailedById.get(id)))
+                .toList();
+    }
+
+    private Page<ProductCardResponse> mapProductPage(Page<Product> page) {
+        if (page.isEmpty()) {
+            return page.map(ProductMapper::toCardResponse);
+        }
+        List<ProductCardResponse> cards = mapProductList(page.getContent());
+        return new PageImpl<>(cards, page.getPageable(), page.getTotalElements());
+    }
 
     @Override
     public Page<ProductCardResponse> searchProducts(ProductFilterRequest req) {
@@ -76,7 +105,7 @@ public class ProductServiceImpl implements ProductService {
                 req.shopId()
         );
 
-        return productRepository.findAll(spec, pageable).map(ProductMapper::toCardResponse);
+        return mapProductPage(productRepository.findAll(spec, pageable));
     }
 
     @Override
@@ -93,14 +122,14 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public ProductDetailResponse getProductById(Long id) {
-        Product product = productRepository.findById(id)
+        Product product = productRepository.findDetailedById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND));
         return ProductMapper.toDetailResponse(product);
     }
 
     @Override
     public List<ProductCardResponse> getRelatedProducts(Long currentProductId, Integer categoryId, Integer regionId, int limit) {
-        Pageable pageable = PageRequest.of(0, limit, Sort.by(Sort.Direction.DESC, "soldCount"));
+        Pageable pageable = PageRequest.of(0, clampLimit(limit), Sort.by(Sort.Direction.DESC, "soldCount"));
 
         Specification<Product> spec = (root, query, cb) -> cb.and(
                 cb.equal(root.get("status"), ProductStatus.ACTIVE),
@@ -110,7 +139,7 @@ public class ProductServiceImpl implements ProductService {
         );
 
         List<Product> products = productRepository.findAll(spec, pageable).getContent();
-        return products.stream().map(ProductMapper::toCardResponse).toList();
+        return mapProductList(products);
     }
 
     @Override
@@ -119,7 +148,7 @@ public class ProductServiceImpl implements ProductService {
             return List.of();
         }
         ProductFilterRequest req = new ProductFilterRequest(
-                keyword.trim(), null, null, null, null, null, null, null, null, null, null, null, "best_seller", 0, limit
+                keyword.trim(), null, null, null, null, null, null, null, null, null, null, null, "best_seller", 0, clampLimit(limit)
         );
         return searchProducts(req).getContent();
     }
@@ -127,7 +156,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<ProductCardResponse> getFeaturedProducts(int limit) {
         ProductFilterRequest req = new ProductFilterRequest(
-                null, null, null, null, null, null, null, null, null, true, null, null, "rating", 0, limit
+                null, null, null, null, null, null, null, null, null, true, null, null, "rating", 0, clampLimit(limit)
         );
         return searchProducts(req).getContent();
     }
@@ -135,7 +164,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<ProductCardResponse> getBestSellers(int limit) {
         ProductFilterRequest req = new ProductFilterRequest(
-                null, null, null, null, null, null, null, null, null, null, null, null, "best_seller", 0, limit
+                null, null, null, null, null, null, null, null, null, null, null, null, "best_seller", 0, clampLimit(limit)
         );
         return searchProducts(req).getContent();
     }
@@ -143,7 +172,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<ProductCardResponse> getOcopProducts(int limit) {
         ProductFilterRequest req = new ProductFilterRequest(
-                null, null, null, null, null, null, null, null, null, null, true, null, "newest", 0, limit
+                null, null, null, null, null, null, null, null, null, null, true, null, "newest", 0, clampLimit(limit)
         );
         return searchProducts(req).getContent();
     }
@@ -151,7 +180,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<ProductCardResponse> getNewestProducts(int limit) {
         ProductFilterRequest req = new ProductFilterRequest(
-                null, null, null, null, null, null, null, null, null, null, null, null, "newest", 0, limit
+                null, null, null, null, null, null, null, null, null, null, null, null, "newest", 0, clampLimit(limit)
         );
         return searchProducts(req).getContent();
     }
@@ -351,6 +380,6 @@ public class ProductServiceImpl implements ProductService {
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         };
 
-        return productRepository.findAll(spec, pageable).map(ProductMapper::toCardResponse);
+        return mapProductPage(productRepository.findAll(spec, pageable));
     }
 }

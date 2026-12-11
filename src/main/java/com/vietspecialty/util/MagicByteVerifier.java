@@ -5,7 +5,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Arrays;
 
 @Slf4j
 public final class MagicByteVerifier {
@@ -38,7 +37,7 @@ public final class MagicByteVerifier {
 
         byte[] header = new byte[12];
         try (InputStream is = file.getInputStream()) {
-            int bytesRead = is.read(header);
+            int bytesRead = is.readNBytes(header, 0, header.length);
             if (bytesRead < 4) {
                 return false;
             }

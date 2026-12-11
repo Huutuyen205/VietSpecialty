@@ -1,6 +1,5 @@
 package com.vietspecialty.controller.web;
 
-import com.vietspecialty.domain.entity.Order;
 import com.vietspecialty.domain.enums.OrderStatus;
 import com.vietspecialty.dto.request.AddressRequest;
 import com.vietspecialty.dto.request.ChangePasswordRequest;
@@ -17,11 +16,11 @@ import com.vietspecialty.security.SecurityUtils;
 import com.vietspecialty.service.AddressService;
 import com.vietspecialty.service.OrderService;
 import com.vietspecialty.service.UserService;
+import com.vietspecialty.util.PaginationUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -58,7 +57,7 @@ public class AccountController {
         if (userDetails == null) {
             return "redirect:/login?redirect=/account/orders";
         }
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Pageable pageable = PaginationUtils.pageRequest(page, size);
         Page<OrderSummaryResponse> orderPage = orderService.getBuyerOrders(userDetails.getId(), status, pageable);
         model.addAttribute("orderPage", orderPage);
         model.addAttribute("selectedStatus", status != null ? status.name() : "ALL");

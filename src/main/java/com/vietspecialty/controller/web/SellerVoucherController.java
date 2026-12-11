@@ -1,13 +1,11 @@
 package com.vietspecialty.controller.web;
 
 import com.vietspecialty.domain.enums.DiscountType;
-import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.domain.enums.VoucherScope;
 import com.vietspecialty.dto.request.VoucherCreateRequest;
 import com.vietspecialty.dto.response.ShopResponse;
 import com.vietspecialty.dto.response.VoucherResponse;
 import com.vietspecialty.exception.BusinessException;
-import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.ShopService;
@@ -45,10 +43,7 @@ public class SellerVoucherController {
             @PageableDefault(size = 10, sort = "createdAt") Pageable pageable,
             Model model
     ) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         Page<VoucherResponse> vouchers = voucherService.getShopVouchers(shop.id(), pageable);
 
@@ -60,10 +55,7 @@ public class SellerVoucherController {
 
     @GetMapping({"/create", "/new"})
     public String createForm(@CurrentUser CustomUserDetails userDetails, Model model) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES);
         if (!model.containsAttribute("voucherForm")) {
@@ -97,7 +89,7 @@ public class SellerVoucherController {
             Model model,
             RedirectAttributes redirectAttributes
     ) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         if (bindingResult.hasErrors()) {
             model.addAttribute("shop", shop);

@@ -103,6 +103,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             countQuery = "SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE)
     Page<Order> findRevenueOrdersByShop(@Param("shopId") Long shopId, Pageable pageable);
 
+    @Query("SELECT DISTINCT o FROM Order o JOIN FETCH o.shop LEFT JOIN FETCH o.items i LEFT JOIN FETCH i.product WHERE o.id IN :ids")
+    List<Order> findWithShopAndItemsByIds(@Param("ids") List<Long> ids);
+
     @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE + " ORDER BY o.createdAt DESC")
     List<Order> findAllRevenueOrdersByShop(@Param("shopId") Long shopId);
 

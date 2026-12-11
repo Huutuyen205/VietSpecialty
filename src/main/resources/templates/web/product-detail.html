@@ -549,28 +549,31 @@
 
 <th:block id="pageJs">
 <script>
-    function addToCartWithQuantity(productId) {
+    function getSelectedQuantity() {
         const qtyInput = document.querySelector('input[x-model\\.number="quantity"]');
-        const qty = qtyInput ? parseInt(qtyInput.value) || 1 : 1;
-        if (typeof window.cartAdd === 'function') {
-            window.cartAdd(productId, qty);
-        } else {
-            api.post('/api/cart/items', { productId: productId, quantity: qty })
-                .then(res => {
-                    Toast.success('Đã thêm đặc sản vào giỏ hàng');
-                    if (window.refreshCartBadge) window.refreshCartBadge();
-                })
-                .catch(err => {
-                    Toast.error(err.message || 'Không thể thêm vào giỏ hàng');
-                });
-        }
+        const parsed = qtyInput ? parseInt(qtyInput.value, 10) : 1;
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    }
+
+    function addToCartWithQuantity(productId) {
+        const qty = getSelectedQuantity();
+        api.post('/api/cart/items', { productId: productId, quantity: qty })
+            .then(res => {
+                if (!res) return;
+                Toast.success('Đã thêm đặc sản vào giỏ hàng');
+                window.dispatchEvent(new CustomEvent('cart-updated'));
+            })
+            .catch(err => {
+                Toast.error(err.message || 'Không thể thêm vào giỏ hàng');
+            });
     }
 
     function buyNow(productId) {
-        const qtyInput = document.querySelector('input[x-model\\.number="quantity"]');
-        const qty = qtyInput ? parseInt(qtyInput.value) || 1 : 1;
+        const qty = getSelectedQuantity();
         api.post('/api/cart/items', { productId: productId, quantity: qty })
             .then(res => {
+                if (!res) return;
+                window.dispatchEvent(new CustomEvent('cart-updated'));
                 window.location.href = '/cart';
             })
             .catch(err => {

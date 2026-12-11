@@ -10,6 +10,7 @@ import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.mapper.AddressMapper;
 import com.vietspecialty.mapper.OrderMapper;
+import com.vietspecialty.mapper.ProductMapper;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.service.NotificationService;
 import com.vietspecialty.service.OrderService;
@@ -19,14 +20,15 @@ import com.vietspecialty.util.MoneyUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -42,7 +44,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderGroupRepository orderGroupRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
-    private final com.vietspecialty.repository.ReviewRepository reviewRepository;
+    private final ReviewRepository reviewRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final PaymentRepository paymentRepository;
     private final ProductRepository productRepository;
@@ -51,8 +53,44 @@ public class OrderServiceImpl implements OrderService {
     private final VoucherService voucherService;
     private final NotificationService notificationService;
 
-    // Cache tạm thời lưu checkoutToken chống double-click (trong sản xuất có thể dùng Redis)
-    private final Set<String> activeCheckoutTokens = ConcurrentHashMap.newKeySet();
+    // Cache tạm thời lưu checkoutToken kèm thời gian tạo (TTL 30 phút, giới hạn dung lượng)
+    private static final Duration CHECKOUT_TOKEN_TTL = Duration.ofMinutes(30);
+    private static final int MAX_CHECKOUT_TOKENS = 20_000;
+    private final Map<String, Instant> activeCheckoutTokens = new ConcurrentHashMap<>();
+
+    private String issueCheckoutToken() {
+        Instant now = Instant.now();
+        if (activeCheckoutTokens.size() >= MAX_CHECKOUT_TOKENS) {
+            Instant cutoff = now.minus(CHECKOUT_TOKEN_TTL);
+            activeCheckoutTokens.entrySet().removeIf(e -> e.getValue().isBefore(cutoff));
+            if (activeCheckoutTokens.size() >= MAX_CHECKOUT_TOKENS) {
+                activeCheckoutTokens.clear();
+            }
+        }
+        String token = UUID.randomUUID().toString();
+        activeCheckoutTokens.put(token, now);
+        return token;
+    }
+
+    private boolean consumeCheckoutToken(String token) {
+        if (token == null) {
+            return false;
+        }
+        Instant createdAt = activeCheckoutTokens.remove(token);
+        return createdAt != null && !createdAt.plus(CHECKOUT_TOKEN_TTL).isBefore(Instant.now());
+    }
+
+    private BigDecimal calculateShopShippingFee(
+            ShippingMethod shippingMethod,
+            BigDecimal goodsTotal,
+            BigDecimal baseShippingFee,
+            BigDecimal freeThreshold
+    ) {
+        if (shippingMethod == ShippingMethod.STANDARD && goodsTotal.compareTo(freeThreshold) >= 0) {
+            return BigDecimal.ZERO;
+        }
+        return baseShippingFee;
+    }
 
     @Override
     public CheckoutPreviewResponse previewCheckout(
@@ -66,11 +104,10 @@ public class OrderServiceImpl implements OrderService {
             throw new BusinessException(ErrorCode.CART_EMPTY);
         }
 
-        Address defaultAddress = addressRepository.findByUserIdAndIsDefaultTrue(userId)
-                .orElseGet(() -> {
-                    List<Address> addresses = addressRepository.findByUserIdOrderByIsDefaultDescCreatedAtDesc(userId);
-                    return addresses.isEmpty() ? null : addresses.get(0);
-                });
+        Address defaultAddress = addressRepository.findByUserIdOrderByIsDefaultDescCreatedAtDesc(userId)
+                .stream()
+                .findFirst()
+                .orElse(null);
 
         ShippingMethod shippingMethod = "EXPRESS".equalsIgnoreCase(shippingMethodStr)
                 ? ShippingMethod.EXPRESS
@@ -107,8 +144,7 @@ public class OrderServiceImpl implements OrderService {
                 BigDecimal subtotal = p.getPrice().multiply(BigDecimal.valueOf(ci.getQuantity()));
                 goodsTotal = goodsTotal.add(subtotal);
 
-                String primaryImg = (p.getImages() != null && !p.getImages().isEmpty())
-                        ? p.getImages().get(0).getImageUrl() : null;
+                String primaryImg = ProductMapper.resolvePrimaryImageUrl(p);
 
                 itemResponses.add(new CartItemResponse(
                         ci.getId(), p.getId(), p.getName(), p.getSlug(), primaryImg,
@@ -119,10 +155,7 @@ public class OrderServiceImpl implements OrderService {
             }
 
             // Tính phí ship cho từng shop
-            BigDecimal shopShipFee = baseShippingFee;
-            if (shippingMethod == ShippingMethod.STANDARD && goodsTotal.compareTo(freeThreshold) >= 0) {
-                shopShipFee = BigDecimal.ZERO;
-            }
+            BigDecimal shopShipFee = calculateShopShippingFee(shippingMethod, goodsTotal, baseShippingFee, freeThreshold);
 
             // Tính voucher của shop nếu có
             BigDecimal shopDiscount = BigDecimal.ZERO;
@@ -171,8 +204,7 @@ public class OrderServiceImpl implements OrderService {
             grandTotal = BigDecimal.ZERO;
         }
 
-        String checkoutToken = UUID.randomUUID().toString();
-        activeCheckoutTokens.add(checkoutToken);
+        String checkoutToken = issueCheckoutToken();
 
         return new CheckoutPreviewResponse(
                 defaultAddress != null ? AddressMapper.toResponse(defaultAddress) : null,
@@ -190,7 +222,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderGroup placeOrder(Long userId, CheckoutFormRequest req, String clientIp) {
         // 1. Chống Submit trùng / Double Click
-        if (req.checkoutToken() == null || !activeCheckoutTokens.remove(req.checkoutToken())) {
+        if (!consumeCheckoutToken(req.checkoutToken())) {
             throw new BusinessException(ErrorCode.CHECKOUT_TOKEN_INVALID);
         }
 
@@ -278,10 +310,7 @@ public class OrderServiceImpl implements OrderService {
             }
             itemsSubtotal = itemsSubtotal.add(shopGoodsTotal);
 
-            BigDecimal shopShip = baseShippingFee;
-            if (shippingMethod == ShippingMethod.STANDARD && shopGoodsTotal.compareTo(freeThreshold) >= 0) {
-                shopShip = BigDecimal.ZERO;
-            }
+            BigDecimal shopShip = calculateShopShippingFee(shippingMethod, shopGoodsTotal, baseShippingFee, freeThreshold);
             shippingTotal = shippingTotal.add(shopShip);
 
             // Kiểm tra voucher của shop (chỉ validate 1 lần và cache lại cho Bước 5)
@@ -360,10 +389,7 @@ public class OrderServiceImpl implements OrderService {
                 shopGoodsTotal = shopGoodsTotal.add(ci.getProduct().getPrice().multiply(BigDecimal.valueOf(ci.getQuantity())));
             }
 
-            BigDecimal shopShip = baseShippingFee;
-            if (shippingMethod == ShippingMethod.STANDARD && shopGoodsTotal.compareTo(freeThreshold) >= 0) {
-                shopShip = BigDecimal.ZERO;
-            }
+            BigDecimal shopShip = calculateShopShippingFee(shippingMethod, shopGoodsTotal, baseShippingFee, freeThreshold);
 
             Voucher shopV = validatedShopVouchers.get(shopId);
             BigDecimal shopDisc = shopDiscounts.getOrDefault(shopId, BigDecimal.ZERO);
@@ -429,8 +455,7 @@ public class OrderServiceImpl implements OrderService {
             for (CartItem ci : groupItems) {
                 Product p = ci.getProduct();
                 BigDecimal lineTotal = p.getPrice().multiply(BigDecimal.valueOf(ci.getQuantity()));
-                String primaryImg = (p.getImages() != null && !p.getImages().isEmpty())
-                        ? p.getImages().get(0).getImageUrl() : null;
+                String primaryImg = ProductMapper.resolvePrimaryImageUrl(p);
 
                 OrderItem orderItem = OrderItem.builder()
                         .order(savedOrder)
@@ -495,7 +520,9 @@ public class OrderServiceImpl implements OrderService {
         OrderGroup group = orderGroupRepository.findByCodeAndUserId(groupCode, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_GROUP_NOT_FOUND));
 
-        List<Order> orders = orderRepository.findByOrderGroupId(group.getId());
+        List<Order> orders = group.getOrders() != null && !group.getOrders().isEmpty()
+                ? group.getOrders()
+                : orderRepository.findByOrderGroupId(group.getId());
         List<OrderGroupSummaryResponse.OrderSummaryItem> orderInfos = orders.stream()
                 .map(o -> new OrderGroupSummaryResponse.OrderSummaryItem(
                         o.getId(), o.getCode(), o.getShop().getName(), o.getTotalAmount(),
@@ -590,13 +617,30 @@ public class OrderServiceImpl implements OrderService {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATUS_TRANSITION, "Chỉ có thể xác nhận đã nhận khi đơn hàng đang được giao");
         }
 
-        changeOrderStatus(orderId, OrderStatus.DELIVERED, ActorType.BUYER, userId, "Khách hàng xác nhận đã nhận hàng", null);
+        applyOrderStatusTransition(order, OrderStatus.DELIVERED, ActorType.BUYER, userId, "Khách hàng xác nhận đã nhận hàng", null);
     }
 
     @Override
     public Page<OrderSummaryResponse> getSellerOrders(Long shopId, OrderStatus status, String search, Pageable pageable) {
         return orderRepository.searchSellerOrders(shopId, status, (search != null && !search.isBlank()) ? search.trim() : null, pageable)
                 .map(OrderMapper::toSummary);
+    }
+
+    @Override
+    public Page<OrderSummaryResponse> getSellerRevenueOrders(Long shopId, Pageable pageable) {
+        Page<Order> page = orderRepository.findRevenueOrdersByShop(shopId, pageable);
+        if (page.isEmpty()) {
+            return page.map(OrderMapper::toSummary);
+        }
+        List<Long> ids = page.getContent().stream().map(Order::getId).toList();
+        Map<Long, Order> detailedById = new HashMap<>(ids.size() * 2);
+        for (Order o : orderRepository.findWithShopAndItemsByIds(ids)) {
+            detailedById.put(o.getId(), o);
+        }
+        List<OrderSummaryResponse> summaries = ids.stream()
+                .map(id -> OrderMapper.toSummary(detailedById.get(id)))
+                .toList();
+        return new PageImpl<>(summaries, pageable, page.getTotalElements());
     }
 
     @Override
@@ -611,7 +655,7 @@ public class OrderServiceImpl implements OrderService {
 
         User owner = order.getShop().getOwner();
         Long ownerId = owner != null ? owner.getId() : null;
-        changeOrderStatus(orderId, OrderStatus.PREPARING, ActorType.SELLER, ownerId, "Người bán xác nhận và chuẩn bị hàng", null);
+        applyOrderStatusTransition(order, OrderStatus.PREPARING, ActorType.SELLER, ownerId, "Người bán xác nhận và chuẩn bị hàng", null);
     }
 
     @Override
@@ -626,11 +670,10 @@ public class OrderServiceImpl implements OrderService {
 
         order.setCarrierName(carrierName);
         order.setTrackingCode(trackingCode);
-        orderRepository.save(order);
 
         User owner = order.getShop().getOwner();
         Long ownerId = owner != null ? owner.getId() : null;
-        changeOrderStatus(orderId, OrderStatus.SHIPPING, ActorType.SELLER, ownerId,
+        applyOrderStatusTransition(order, OrderStatus.SHIPPING, ActorType.SELLER, ownerId,
                 "Bàn giao đơn vị vận chuyển: " + carrierName + " (" + trackingCode + ")", null);
     }
 
@@ -646,15 +689,20 @@ public class OrderServiceImpl implements OrderService {
 
         User owner = order.getShop().getOwner();
         Long ownerId = owner != null ? owner.getId() : null;
-        changeOrderStatus(orderId, OrderStatus.CANCELLED, ActorType.SELLER, ownerId, "Người bán hủy đơn", reason);
+        applyOrderStatusTransition(order, OrderStatus.CANCELLED, ActorType.SELLER, ownerId, "Người bán hủy đơn", reason);
     }
 
     @Override
     @Transactional
     public void changeOrderStatus(Long orderId, OrderStatus newStatus, ActorType actorType, Long actorId, String note, String cancelReason) {
-        // (lý do hủy được ghép vào ghi chú hành trình đơn qua withCancelReason)
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+        applyOrderStatusTransition(order, newStatus, actorType, actorId, note, cancelReason);
+    }
+
+    private void applyOrderStatusTransition(Order order, OrderStatus newStatus, ActorType actorType, Long actorId, String note, String cancelReason) {
+        Long orderId = order.getId();
+        // (lý do hủy được ghép vào ghi chú hành trình đơn qua withCancelReason)
 
         OrderStatus currentStatus = order.getStatus();
 
@@ -718,39 +766,13 @@ public class OrderServiceImpl implements OrderService {
             }
 
             // Hoàn lại voucher của shop nếu có
-            if (shopVoucherId != null) {
-                List<VoucherUsage> orderUsages = voucherUsageRepository.findByOrderId(orderId);
-                boolean releasedShopUsage = false;
-                for (VoucherUsage vu : orderUsages) {
-                    if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
-                        vu.setStatus(VoucherUsageStatus.RELEASED);
-                        voucherUsageRepository.save(vu);
-                        releasedShopUsage = true;
-                    }
-                }
-                if (releasedShopUsage || orderUsages.isEmpty()) {
-                    voucherService.releaseVoucher(shopVoucherId);
-                }
-            }
+            releaseOrderShopVoucher(orderId, shopVoucherId);
             // Chỉ hoàn lại voucher sàn khi toàn bộ đơn con trong OrderGroup đã bị hủy
             if (platformVoucherId != null && orderGroupId != null) {
                 boolean allOrdersCancelled = orderRepository.findByOrderGroupId(orderGroupId).stream()
                         .allMatch(o -> o.getStatus() == OrderStatus.CANCELLED);
                 if (allOrdersCancelled) {
-                    List<VoucherUsage> groupPlatformUsages = voucherUsageRepository.findByOrderGroupId(orderGroupId).stream()
-                            .filter(vu -> vu.getOrder() == null)
-                            .toList();
-                    boolean releasedPlatformUsage = false;
-                    for (VoucherUsage vu : groupPlatformUsages) {
-                        if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
-                            vu.setStatus(VoucherUsageStatus.RELEASED);
-                            voucherUsageRepository.save(vu);
-                            releasedPlatformUsage = true;
-                        }
-                    }
-                    if (releasedPlatformUsage || groupPlatformUsages.isEmpty()) {
-                        voucherService.releaseVoucher(platformVoucherId);
-                    }
+                    releaseGroupPlatformVoucher(orderGroupId, platformVoucherId);
                 }
             }
             order = orderRepository.findById(orderId)
@@ -872,7 +894,7 @@ public class OrderServiceImpl implements OrderService {
                 .actorType(ActorType.BUYER)
                 .changedBy(order.getUser())
                 .note("Lý do: " + cleaned)
-                .eventType(com.vietspecialty.domain.enums.OrderEventType.REFUND_REQUESTED)
+                .eventType(OrderEventType.REFUND_REQUESTED)
                 .build());
 
         if (order.getShop() != null && order.getShop().getOwner() != null) {
@@ -908,7 +930,7 @@ public class OrderServiceImpl implements OrderService {
                 .actorType(ActorType.ADMIN)
                 .changedBy(adminUser)
                 .note("Quản trị viên đã xác nhận hoàn tiền thành công cho đơn hàng")
-                .eventType(com.vietspecialty.domain.enums.OrderEventType.REFUND_CONFIRMED)
+                .eventType(OrderEventType.REFUND_CONFIRMED)
                 .build();
         orderStatusHistoryRepository.save(history);
 
@@ -970,20 +992,7 @@ public class OrderServiceImpl implements OrderService {
                     productRepository.incrementStockAtomic(entry.getKey(), entry.getValue());
                 }
 
-                if (shopVoucherId != null) {
-                    List<VoucherUsage> orderUsages = voucherUsageRepository.findByOrderId(orderId);
-                    boolean releasedShopUsage = false;
-                    for (VoucherUsage vu : orderUsages) {
-                        if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
-                            vu.setStatus(VoucherUsageStatus.RELEASED);
-                            voucherUsageRepository.saveAndFlush(vu);
-                            releasedShopUsage = true;
-                        }
-                    }
-                    if (releasedShopUsage || orderUsages.isEmpty()) {
-                        voucherService.releaseVoucher(shopVoucherId);
-                    }
-                }
+                releaseOrderShopVoucher(orderId, shopVoucherId);
 
                 Order managedOrder = orderRepository.getReferenceById(orderId);
                 OrderStatusHistory history = OrderStatusHistory.builder()
@@ -997,21 +1006,46 @@ public class OrderServiceImpl implements OrderService {
             }
 
             if (platformVoucherId != null && anyOrderExpired) {
-                List<VoucherUsage> groupPlatformUsages = voucherUsageRepository.findByOrderGroupId(groupId).stream()
-                        .filter(vu -> vu.getOrder() == null)
-                        .toList();
-                boolean releasedPlatformUsage = false;
-                for (VoucherUsage vu : groupPlatformUsages) {
-                    if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
-                        vu.setStatus(VoucherUsageStatus.RELEASED);
-                        voucherUsageRepository.saveAndFlush(vu);
-                        releasedPlatformUsage = true;
-                    }
-                }
-                if (releasedPlatformUsage || groupPlatformUsages.isEmpty()) {
-                    voucherService.releaseVoucher(platformVoucherId);
-                }
+                releaseGroupPlatformVoucher(groupId, platformVoucherId);
             }
+        }
+    }
+
+    private void releaseOrderShopVoucher(Long orderId, Long shopVoucherId) {
+        if (shopVoucherId == null) {
+            return;
+        }
+        List<VoucherUsage> orderUsages = voucherUsageRepository.findByOrderId(orderId);
+        boolean releasedShopUsage = false;
+        for (VoucherUsage vu : orderUsages) {
+            if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
+                vu.setStatus(VoucherUsageStatus.RELEASED);
+                voucherUsageRepository.saveAndFlush(vu);
+                releasedShopUsage = true;
+            }
+        }
+        if (releasedShopUsage || orderUsages.isEmpty()) {
+            voucherService.releaseVoucher(shopVoucherId);
+        }
+    }
+
+    private void releaseGroupPlatformVoucher(Long orderGroupId, Long platformVoucherId) {
+        if (platformVoucherId == null || orderGroupId == null) {
+            return;
+        }
+        List<VoucherUsage> groupPlatformUsages = voucherUsageRepository.findByOrderGroupId(orderGroupId).stream()
+                .filter(vu -> vu.getOrder() == null)
+                .toList();
+        boolean releasedPlatformUsage = false;
+        for (VoucherUsage vu : groupPlatformUsages) {
+            if (vu.getStatus() == VoucherUsageStatus.APPLIED) {
+                vu.setStatus(VoucherUsageStatus.RELEASED);
+                voucherUsageRepository.saveAndFlush(vu);
+                releasedPlatformUsage = true;
+            }
+        }
+        if (releasedPlatformUsage || groupPlatformUsages.isEmpty()) {
+            voucherService.releaseVoucher(platformVoucherId);
         }
     }
 
@@ -1024,7 +1058,7 @@ public class OrderServiceImpl implements OrderService {
 
         for (Order order : orders) {
             log.info("Auto delivering order: {} after {} days of shipping", order.getCode(), days);
-            changeOrderStatus(order.getId(), OrderStatus.DELIVERED, ActorType.SYSTEM, null,
+            applyOrderStatusTransition(order, OrderStatus.DELIVERED, ActorType.SYSTEM, null,
                     "Hệ thống tự động xác nhận đã giao hàng sau " + days + " ngày vận chuyển", null);
         }
     }

@@ -99,7 +99,7 @@ public class ProductController {
             try {
                 Region r = catalogService.getRegionBySlug(regionSlug);
                 pageTitle = "Đặc sản " + r.getName();
-            } catch (Exception ignored) {}
+            } catch (BusinessException ignored) {}
         } else if (provinceSlug != null && !provinceSlug.isBlank()) {
             provinceRepository.findBySlug(provinceSlug)
                     .ifPresent(p -> model.addAttribute("selectedProvince", p));

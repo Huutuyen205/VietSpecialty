@@ -2,16 +2,15 @@ package com.vietspecialty.controller.admin;
 
 import com.vietspecialty.domain.entity.ProductComment;
 import com.vietspecialty.domain.entity.Review;
-import com.vietspecialty.domain.enums.CommentStatus;
 import com.vietspecialty.domain.enums.ReviewStatus;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.repository.ReviewRepository;
 import com.vietspecialty.service.ProductCommentService;
 import com.vietspecialty.service.ReviewService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,10 +39,10 @@ public class AdminModerationController {
             Model model
     ) {
         Page<Review> reviews = reviewRepository.findAllByOrderByCreatedAtDesc(
-                PageRequest.of(Math.max(0, reviewPage), Math.max(1, size))
+                PaginationUtils.pageRequest(reviewPage, size)
         );
         Page<ProductComment> comments = productCommentService.getAllCommentsForAdmin(
-                null, PageRequest.of(Math.max(0, commentPage), Math.max(1, size))
+                null, PaginationUtils.pageRequest(commentPage, size)
         );
 
         model.addAttribute("reviews", reviews);

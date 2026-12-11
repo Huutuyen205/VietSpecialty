@@ -14,11 +14,13 @@ import java.util.Optional;
 @Repository
 public interface AddressRepository extends JpaRepository<Address, Long> {
 
+    @EntityGraph(attributePaths = {"province"})
     List<Address> findByUserIdOrderByIsDefaultDescCreatedAtDesc(Long userId);
 
     @EntityGraph(attributePaths = {"province"})
     Optional<Address> findByIdAndUserId(Long id, Long userId);
 
+    @EntityGraph(attributePaths = {"province"})
     Optional<Address> findByUserIdAndIsDefaultTrue(Long userId);
 
     long countByUserId(Long userId);

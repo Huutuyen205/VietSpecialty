@@ -1,23 +1,19 @@
 package com.vietspecialty.controller.web;
 
 import com.vietspecialty.domain.entity.Order;
-import com.vietspecialty.domain.enums.OrderStatus;
-import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.dto.response.DashboardSummaryResponse;
 import com.vietspecialty.dto.response.OrderSummaryResponse;
 import com.vietspecialty.dto.response.ShopResponse;
-import com.vietspecialty.exception.BusinessException;
-import com.vietspecialty.exception.ErrorCode;
 import com.vietspecialty.repository.OrderRepository;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.AnalyticsService;
 import com.vietspecialty.service.OrderService;
 import com.vietspecialty.service.ShopService;
+import com.vietspecialty.util.PaginationUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -53,16 +49,13 @@ public class SellerRevenueController {
             @RequestParam(defaultValue = "10") int size,
             Model model
     ) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         DashboardSummaryResponse stats = analyticsService.getSellerDashboardSummary(shop.id());
         // Bảng chi tiết dùng CÙNG điều kiện doanh thu với tổng, số đơn, trung bình, biểu đồ và CSV
-        Page<OrderSummaryResponse> deliveredOrders = orderRepository
-                .findRevenueOrdersByShop(shop.id(), PageRequest.of(Math.max(0, page), Math.max(1, size)))
-                .map(com.vietspecialty.mapper.OrderMapper::toSummary);
+        Page<OrderSummaryResponse> deliveredOrders = orderService.getSellerRevenueOrders(
+                shop.id(), PaginationUtils.pageRequest(page, size)
+        );
 
         BigDecimal avgOrderValue = BigDecimal.ZERO;
         long revenueOrders = stats.revenueOrders();
@@ -83,10 +76,7 @@ public class SellerRevenueController {
 
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportRevenueCsv(@CurrentUser CustomUserDetails userDetails) {
-        ShopResponse shop = shopService.getShopByOwnerId(userDetails.getId());
-        if (shop.status() != ShopStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
-        }
+        ShopResponse shop = shopService.getApprovedShopByOwnerId(userDetails.getId());
 
         List<Order> deliveredOrders = orderRepository.findAllRevenueOrdersByShop(shop.id());
 

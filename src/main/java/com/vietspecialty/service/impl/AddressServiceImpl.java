@@ -7,6 +7,7 @@ import com.vietspecialty.dto.request.AddressRequest;
 import com.vietspecialty.dto.response.AddressResponse;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.exception.ErrorCode;
+import com.vietspecialty.mapper.AddressMapper;
 import com.vietspecialty.repository.AddressRepository;
 import com.vietspecialty.repository.ProvinceRepository;
 import com.vietspecialty.repository.UserRepository;
@@ -32,7 +33,7 @@ public class AddressServiceImpl implements AddressService {
     public List<AddressResponse> getUserAddresses(Long userId) {
         return addressRepository.findByUserIdOrderByIsDefaultDescCreatedAtDesc(userId)
                 .stream()
-                .map(this::toResponse)
+                .map(AddressMapper::toResponse)
                 .toList();
     }
 
@@ -40,7 +41,7 @@ public class AddressServiceImpl implements AddressService {
     public AddressResponse getAddressById(Long id, Long userId) {
         Address address = addressRepository.findByIdAndUserId(id, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ADDRESS_NOT_FOUND));
-        return toResponse(address);
+        return AddressMapper.toResponse(address);
     }
 
     @Override
@@ -74,7 +75,7 @@ public class AddressServiceImpl implements AddressService {
 
         Address saved = addressRepository.save(address);
         log.info("Created address id={} for user id={}", saved.getId(), userId);
-        return toResponse(saved);
+        return AddressMapper.toResponse(saved);
     }
 
     @Override
@@ -99,7 +100,7 @@ public class AddressServiceImpl implements AddressService {
 
         Address updated = addressRepository.save(address);
         log.info("Updated address id={} for user id={}", updated.getId(), userId);
-        return toResponse(updated);
+        return AddressMapper.toResponse(updated);
     }
 
     @Override
@@ -136,21 +137,5 @@ public class AddressServiceImpl implements AddressService {
         }
     }
 
-    private AddressResponse toResponse(Address a) {
-        String provinceName = a.getProvince() != null ? a.getProvince().getName() : "";
-        String fullAddress = a.getStreetAddress() + ", " + a.getWard() + ", " + provinceName;
-
-        return new AddressResponse(
-                a.getId(),
-                a.getReceiverName(),
-                a.getReceiverPhone(),
-                a.getProvince() != null ? a.getProvince().getId() : null,
-                provinceName,
-                a.getWard(),
-                a.getStreetAddress(),
-                fullAddress,
-                a.getIsDefault()
-        );
-    }
 }
 

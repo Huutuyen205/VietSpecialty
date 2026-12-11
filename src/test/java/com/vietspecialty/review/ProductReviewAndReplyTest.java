@@ -11,7 +11,6 @@ import com.vietspecialty.dto.response.ReviewResponse;
 import com.vietspecialty.exception.BusinessException;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.service.CartService;
-import com.vietspecialty.service.NotificationService;
 import com.vietspecialty.service.OrderService;
 import com.vietspecialty.service.ReviewService;
 import org.junit.jupiter.api.DisplayName;
@@ -41,9 +40,6 @@ class ProductReviewAndReplyTest {
 
     @Autowired
     private CartService cartService;
-
-    @Autowired
-    private NotificationService notificationService;
 
     @Autowired
     private UserRepository userRepository;

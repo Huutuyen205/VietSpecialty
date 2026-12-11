@@ -6,15 +6,19 @@ import com.vietspecialty.config.AppProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Slf4j
 @Component
@@ -24,12 +28,27 @@ public class GeminiClient {
     private final AppProperties appProperties;
     private final ObjectMapper objectMapper;
 
-    private final java.util.concurrent.atomic.AtomicLong fallbackCount = new java.util.concurrent.atomic.AtomicLong();
+    private final AtomicLong fallbackCount = new AtomicLong();
 
     private static final List<String> FALLBACK_MODELS = List.of(
             "gemini-3.8-flash",
             "gemini-3.5-flash-lite"
     );
+
+    private final HttpClient sharedHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+    private final Map<Integer, RestClient> restClientsByTimeout = new ConcurrentHashMap<>();
+
+    private RestClient getRestClient(int timeoutSeconds) {
+        return restClientsByTimeout.computeIfAbsent(timeoutSeconds, t -> {
+            JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(sharedHttpClient);
+            requestFactory.setReadTimeout(Duration.ofSeconds(t));
+            return RestClient.builder()
+                    .requestFactory(requestFactory)
+                    .build();
+        });
+    }
 
     /**
      * Gửi yêu cầu sinh nội dung đơn lượt (tương thích ngược)
@@ -64,13 +83,7 @@ public class GeminiClient {
         Map<String, Object> requestBody = buildRequestBody(systemInstruction, historyTurns, currentMessage);
 
         int timeoutSeconds = Math.max(4, Math.min(30, appProperties.getAi().getGemini().getTimeoutSeconds()));
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(timeoutSeconds * 1000);
-        requestFactory.setReadTimeout(timeoutSeconds * 1000);
-
-        RestClient restClient = RestClient.builder()
-                .requestFactory(requestFactory)
-                .build();
+        RestClient restClient = getRestClient(timeoutSeconds);
 
         for (String model : candidateModels) {
             try {

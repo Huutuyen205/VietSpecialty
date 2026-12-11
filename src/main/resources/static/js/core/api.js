@@ -47,6 +47,14 @@ const api = {
                 throw new Error('Access Denied');
             }
 
+            const contentType = response.headers.get('content-type') || '';
+            if (!contentType.includes('application/json')) {
+                if (response.redirected || response.status === 403) {
+                    throw { status: response.status, message: 'Phiên đăng nhập đã hết hạn hoặc không có quyền truy cập' };
+                }
+                throw { status: response.status, message: 'Máy chủ trả về phản hồi không hợp lệ (' + response.status + ')' };
+            }
+
             const data = await response.json();
 
             if (!response.ok || !data.success) {

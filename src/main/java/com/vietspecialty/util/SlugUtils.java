@@ -8,6 +8,7 @@ public final class SlugUtils {
     private static final Pattern NON_LATIN = Pattern.compile("[^\\w-]");
     private static final Pattern WHITESPACE = Pattern.compile("[\\s]+");
     private static final Pattern MULTI_HYPHEN = Pattern.compile("-+");
+    private static final Pattern LEADING_TRAILING_HYPHEN = Pattern.compile("^-+|-+$");
 
     private SlugUtils() {
         // Utility class
@@ -27,9 +28,8 @@ public final class SlugUtils {
         String normalized = NON_LATIN.matcher(noWhitespace).replaceAll("");
         String singleHyphens = MULTI_HYPHEN.matcher(normalized).replaceAll("-");
 
-        return singleHyphens.toLowerCase(Locale.ENGLISH)
-                .replaceAll("^-+", "")
-                .replaceAll("-+$", "");
+        String lower = singleHyphens.toLowerCase(Locale.ENGLISH);
+        return LEADING_TRAILING_HYPHEN.matcher(lower).replaceAll("");
     }
 }
 

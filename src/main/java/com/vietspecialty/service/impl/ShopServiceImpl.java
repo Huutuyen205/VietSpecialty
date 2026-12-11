@@ -66,6 +66,15 @@ public class ShopServiceImpl implements ShopService {
     }
 
     @Override
+    public ShopResponse getApprovedShopByOwnerId(Long ownerId) {
+        ShopResponse shop = getShopByOwnerId(ownerId);
+        if (shop.status() != ShopStatus.APPROVED) {
+            throw new BusinessException(ErrorCode.SHOP_NOT_APPROVED);
+        }
+        return shop;
+    }
+
+    @Override
     public Shop getShopEntityById(Long id) {
         return shopRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.SHOP_NOT_FOUND));

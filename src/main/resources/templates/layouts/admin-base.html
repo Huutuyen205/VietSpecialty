@@ -15,9 +15,8 @@
 
     <!-- Vendor Scripts (Local) -->
     <script defer th:src="@{/vendor/alpine.min.js}"></script>
-    <script th:src="@{/vendor/lucide.min.js}"></script>
-    <!-- Chart.js CDN hoặc inline script -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script defer th:src="@{/vendor/lucide.min.js}"></script>
+    <script defer th:src="@{/vendor/chart.min.js}"></script>
 
     <!-- CSRF Meta -->
     <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}"/>

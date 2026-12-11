@@ -4,6 +4,7 @@ import com.vietspecialty.domain.entity.Shop;
 import com.vietspecialty.domain.enums.ShopStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +24,11 @@ public interface ShopRepository extends JpaRepository<Shop, Long> {
 
     boolean existsByOwnerId(Long ownerId);
 
+    @Override
+    @EntityGraph(attributePaths = {"province", "owner"})
+    Page<Shop> findAll(Pageable pageable);
+
+    @EntityGraph(attributePaths = {"province", "owner"})
     Page<Shop> findByStatus(ShopStatus status, Pageable pageable);
 
     long countByStatus(ShopStatus status);

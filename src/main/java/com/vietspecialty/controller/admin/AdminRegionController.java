@@ -1,5 +1,6 @@
 package com.vietspecialty.controller.admin;
 
+import com.vietspecialty.config.CacheConfig;
 import com.vietspecialty.domain.entity.Province;
 import com.vietspecialty.domain.entity.Region;
 import com.vietspecialty.repository.ProvinceRepository;
@@ -102,6 +103,7 @@ public class AdminRegionController {
     }
 
     @PostMapping({"/provinces", "/provinces/create"})
+    @CacheEvict(value = CacheConfig.CACHE_PROVINCES, allEntries = true)
     public String createProvince(
             @RequestParam("name") String name,
             @RequestParam("regionId") Integer regionId,
@@ -137,6 +139,7 @@ public class AdminRegionController {
     }
 
     @PostMapping({"/provinces/{id}/update", "/provinces/{id}/edit"})
+    @CacheEvict(value = CacheConfig.CACHE_PROVINCES, allEntries = true)
     public String updateProvince(
             @PathVariable("id") Integer id,
             @RequestParam("name") String name,
@@ -180,6 +183,7 @@ public class AdminRegionController {
     }
 
     @PostMapping("/provinces/{id}/delete")
+    @CacheEvict(value = CacheConfig.CACHE_PROVINCES, allEntries = true)
     public String deleteProvince(
             @PathVariable("id") Integer id,
             RedirectAttributes redirectAttributes

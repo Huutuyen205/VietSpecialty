@@ -21,10 +21,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PasswordResetController {
 
     private static final int MAX_REQUESTS_PER_IP_PER_HOUR = 10;
+    private static final int MAX_TRACKED_IPS = 20_000;
 
     private final PasswordResetService passwordResetService;
 
-    /** Giới hạn đơn giản theo IP (bộ nhớ); vẫn trả cùng một phản hồi để không lộ thông tin. */
+    /** Giới hạn đơn giản theo IP (bộ nhớ có dọn rác tránh phình heap). */
     private final ConcurrentHashMap<String, Deque<Instant>> ipRequests = new ConcurrentHashMap<>();
 
     @GetMapping("/forgot-password")
@@ -77,8 +78,24 @@ public class PasswordResetController {
     }
 
     private boolean ipLimited(String ip) {
-        Deque<Instant> q = ipRequests.computeIfAbsent(ip == null ? "unknown" : ip, k -> new ArrayDeque<>());
-        Instant cutoff = Instant.now().minusSeconds(3600);
+        String key = (ip == null || ip.isBlank()) ? "unknown" : ip;
+        Instant now = Instant.now();
+        Instant cutoff = now.minusSeconds(3600);
+        if (ipRequests.size() >= MAX_TRACKED_IPS && !ipRequests.containsKey(key)) {
+            ipRequests.entrySet().removeIf(entry -> {
+                Deque<Instant> q = entry.getValue();
+                synchronized (q) {
+                    while (!q.isEmpty() && q.peekFirst().isBefore(cutoff)) {
+                        q.pollFirst();
+                    }
+                    return q.isEmpty();
+                }
+            });
+            if (ipRequests.size() >= MAX_TRACKED_IPS) {
+                ipRequests.clear();
+            }
+        }
+        Deque<Instant> q = ipRequests.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (q) {
             while (!q.isEmpty() && q.peekFirst().isBefore(cutoff)) {
                 q.pollFirst();
@@ -86,7 +103,7 @@ public class PasswordResetController {
             if (q.size() >= MAX_REQUESTS_PER_IP_PER_HOUR) {
                 return true;
             }
-            q.addLast(Instant.now());
+            q.addLast(now);
             return false;
         }
     }

@@ -19,8 +19,12 @@ import java.util.Optional;
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
 
-    @EntityGraph(attributePaths = {"images", "shop", "province", "category"})
+    @EntityGraph(attributePaths = {"images", "shop", "shop.province", "shop.owner", "province", "province.region", "category"})
     Optional<Product> findBySlugAndStatus(String slug, ProductStatus status);
+
+    @EntityGraph(attributePaths = {"images", "shop", "shop.province", "shop.owner", "province", "province.region", "category"})
+    @Query("SELECT p FROM Product p WHERE p.id = :id")
+    Optional<Product> findDetailedById(@Param("id") Long id);
 
     boolean existsBySlug(String slug);
 
@@ -31,6 +35,9 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     @Query("SELECT p FROM Product p WHERE p.shop.id = :shopId AND p.stock <= 5 AND p.status = 'ACTIVE' ORDER BY p.stock ASC")
     List<Product> findLowStockProductsByShopId(@Param("shopId") Long shopId, Pageable pageable);
+
+    @Query("SELECT COUNT(p) FROM Product p WHERE p.shop.id = :shopId AND p.stock <= 5 AND p.status = 'ACTIVE'")
+    long countLowStockProductsByShopId(@Param("shopId") Long shopId);
 
     @Query("SELECT p FROM Product p WHERE p.shop.id = :shopId AND p.status = 'ACTIVE' ORDER BY p.soldCount DESC")
     List<Product> findTopSellingByShopId(@Param("shopId") Long shopId, Pageable pageable);
@@ -107,6 +114,31 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
           AND p.status = com.vietspecialty.domain.enums.ProductStatus.ACTIVE
         """)
     List<Product> findActiveWithDetailsByIds(@Param("ids") Collection<Long> ids);
+
+    @Query("""
+        SELECT DISTINCT p FROM Product p
+        JOIN FETCH p.shop s
+        LEFT JOIN FETCH s.province
+        JOIN FETCH p.province pr
+        JOIN FETCH pr.region
+        JOIN FETCH p.category
+        LEFT JOIN FETCH p.images
+        WHERE p.status = :status
+        ORDER BY p.id ASC
+        """)
+    List<Product> findAllByStatusWithDetails(@Param("status") ProductStatus status);
+
+    @Query("""
+        SELECT DISTINCT p FROM Product p
+        JOIN FETCH p.shop s
+        LEFT JOIN FETCH s.province
+        JOIN FETCH p.province pr
+        JOIN FETCH pr.region
+        JOIN FETCH p.category
+        LEFT JOIN FETCH p.images
+        WHERE p.id IN :ids
+        """)
+    List<Product> findAllWithDetailsByIds(@Param("ids") Collection<Long> ids);
 
     /** Điểm đánh giá trung bình của shop, có trọng số theo số lượt đánh giá từng sản phẩm; null nếu chưa có đánh giá nào. */
     @Query("SELECT SUM(p.avgRating * p.reviewCount) / SUM(p.reviewCount) FROM Product p "

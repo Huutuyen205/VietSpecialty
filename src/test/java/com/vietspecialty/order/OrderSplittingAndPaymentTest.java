@@ -8,7 +8,6 @@ import com.vietspecialty.dto.response.CheckoutPreviewResponse;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.service.CartService;
 import com.vietspecialty.service.OrderService;
-import com.vietspecialty.service.VnpayService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,9 +16,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,9 +30,6 @@ class OrderSplittingAndPaymentTest {
 
     @Autowired
     private CartService cartService;
-
-    @Autowired
-    private VnpayService vnpayService;
 
     @Autowired
     private UserRepository userRepository;
@@ -57,9 +51,6 @@ class OrderSplittingAndPaymentTest {
 
     @Autowired
     private OrderRepository orderRepository;
-
-    @Autowired
-    private OrderGroupRepository orderGroupRepository;
 
     @Test
     @DisplayName("Đặt hàng tách 2 shop: Trừ kho nguyên tử, tạo 1 OrderGroup và 2 Order con, xóa giỏ hàng")

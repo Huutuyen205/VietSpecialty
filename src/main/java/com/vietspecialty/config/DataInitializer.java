@@ -3,6 +3,7 @@ package com.vietspecialty.config;
 import com.vietspecialty.domain.entity.*;
 import com.vietspecialty.domain.enums.*;
 import com.vietspecialty.repository.*;
+import com.vietspecialty.util.VietnameseTextUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -13,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 @Slf4j
 @Component
@@ -68,7 +68,7 @@ public class DataInitializer implements CommandLineRunner {
         // 1. Khởi tạo tài khoản demo
         String defaultPasswordHash = passwordEncoder.encode("Password123@");
 
-        User buyer = getOrCreateUser("buyer@vietspecialty.vn", "Nguyễn Khách Mua Hàng", "0912345678", Role.USER, defaultPasswordHash);
+        getOrCreateUser("buyer@vietspecialty.vn", "Nguyễn Khách Mua Hàng", "0912345678", Role.USER, defaultPasswordHash);
         User sellerBac = getOrCreateUser("seller_bac@vietspecialty.vn", "Nguyễn Văn Đạt (Trà Tân Cương)", "0988111222", Role.SELLER, defaultPasswordHash);
         User sellerTrung = getOrCreateUser("seller_trung@vietspecialty.vn", "Lê Thị Thảo (Đặc Sản Huế)", "0988333444", Role.SELLER, defaultPasswordHash);
         User sellerNam = getOrCreateUser("seller_nam@vietspecialty.vn", "Trần Út Mười (Đặc Sản Nam Bộ)", "0988555666", Role.SELLER, defaultPasswordHash);
@@ -325,12 +325,12 @@ public class DataInitializer implements CommandLineRunner {
                 "https://images.unsplash.com/photo-1557800636-894a64c1696f?w=800&auto=format&fit=crop&q=80");
 
         // 4. Khởi tạo Vouchers mẫu
-        initSampleVouchers(sellerBac, sellerTrung, sellerNam, shopBac, shopTrung, shopNam);
+        initSampleVouchers(sellerBac, shopBac);
 
         log.info("Khởi tạo thành công 30 Đặc sản OCOP 3 miền và 3 gian hàng chính hãng!");
     }
 
-    private void initSampleVouchers(User sellerBac, User sellerTrung, User sellerNam, Shop shopBac, Shop shopTrung, Shop shopNam) {
+    private void initSampleVouchers(User sellerBac, Shop shopBac) {
         if (!voucherRepository.existsByCodeIgnoreCase("VIETSPECIALTY")) {
             voucherRepository.save(Voucher.builder()
                     .code("VIETSPECIALTY")
@@ -431,7 +431,7 @@ public class DataInitializer implements CommandLineRunner {
         }
 
         String originDetail = "Làng nghề truyền thống " + (province != null ? province.getName() : "Việt Nam");
-        String searchText = com.vietspecialty.util.VietnameseTextUtils.toSearchableText(
+        String searchText = VietnameseTextUtils.toSearchableText(
                 name,
                 shortDesc,
                 originDetail,
@@ -497,7 +497,7 @@ public class DataInitializer implements CommandLineRunner {
                 changed = true;
             }
             if (p.getSearchText() == null || p.getSearchText().isBlank()) {
-                p.setSearchText(com.vietspecialty.util.VietnameseTextUtils.toSearchableText(
+                p.setSearchText(VietnameseTextUtils.toSearchableText(
                         p.getName(), p.getShortDescription(), p.getOriginDetail(), provName, catName
                 ));
                 changed = true;

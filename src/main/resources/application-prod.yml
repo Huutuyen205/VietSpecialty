@@ -1,4 +1,6 @@
 spring:
+  thymeleaf:
+    cache: true
   jpa:
     show-sql: false
   session:
