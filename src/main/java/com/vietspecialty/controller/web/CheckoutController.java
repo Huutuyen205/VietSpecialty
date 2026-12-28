@@ -1,5 +1,6 @@
 package com.vietspecialty.controller.web;
 
+import com.vietspecialty.config.AppProperties;
 import com.vietspecialty.domain.entity.OrderGroup;
 import com.vietspecialty.domain.enums.PaymentMethod;
 import com.vietspecialty.dto.request.CheckoutFormRequest;
@@ -42,6 +43,7 @@ public class CheckoutController {
     private final AddressService addressService;
     private final VoucherService voucherService;
     private final VnpayService vnpayService;
+    private final AppProperties appProperties;
 
     @GetMapping("/checkout")
     public String checkoutPage(
@@ -95,6 +97,7 @@ public class CheckoutController {
             model.addAttribute("selectedShippingMethod", shippingMethod);
             model.addAttribute("selectedSystemVoucher", systemVoucherCode);
             model.addAttribute("selectedShopVouchers", shopVoucherCodes);
+            model.addAttribute("localSandboxEnabled", appProperties.getVnpay().isLocalSandboxEnabled());
 
             return "web/checkout";
         } catch (BusinessException e) {
@@ -108,6 +111,7 @@ public class CheckoutController {
             @CurrentUser CustomUserDetails userDetails,
             @Valid @ModelAttribute CheckoutFormRequest request,
             BindingResult bindingResult,
+            @RequestParam(value = "sandboxGateway", defaultValue = "false") boolean sandboxGateway,
             HttpServletRequest servletRequest,
             RedirectAttributes redirectAttributes
     ) {
@@ -136,8 +140,13 @@ public class CheckoutController {
         try {
             OrderGroup orderGroup = orderService.placeOrder(userDetails.getId(), request, clientIp);
 
-            // Nếu thanh toán VNPay -> chuyển sang cổng thanh toán
+            // Nếu thanh toán VNPay -> chuyển sang cổng Sandbox QR nội bộ khi đặt từ trình duyệt hoặc có sandboxGateway=true
             if (orderGroup.getPaymentMethod() == PaymentMethod.VNPAY) {
+                String acceptHeader = servletRequest.getHeader("Accept");
+                boolean isBrowserForm = acceptHeader != null && acceptHeader.contains("text/html");
+                if (appProperties.getVnpay().isLocalSandboxEnabled() && (sandboxGateway || isBrowserForm)) {
+                    return "redirect:/payment/vnpay/sandbox?groupCode=" + orderGroup.getCode();
+                }
                 String paymentUrl = vnpayService.createPaymentUrl(orderGroup, clientIp);
                 return "redirect:" + paymentUrl;
             }

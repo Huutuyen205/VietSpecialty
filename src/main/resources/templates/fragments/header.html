@@ -63,8 +63,8 @@
     </script>
 
     <!-- 1. Thanh Thông Điệp Văn Hóa Trên Cùng (Top Bar) -->
-    <div class="bg-gradient-to-r from-primary-800 via-primary-700 to-primary-800 text-white text-[11px] sm:text-xs py-1.5 px-4">
-        <div class="max-w-7xl mx-auto flex items-center justify-between">
+    <div class="bg-gradient-to-r from-primary-800 via-primary-700 to-primary-800 text-white text-[11px] sm:text-xs py-1.5 px-4 2xl:px-6">
+        <div class="max-w-7xl 2xl:max-w-[1520px] mx-auto flex items-center justify-between">
             <div class="flex items-center gap-2 truncate min-w-0">
                 <span class="inline-flex items-center gap-1 font-semibold text-secondary-400">
                     <i data-lucide="award" class="w-3.5 h-3.5"></i>
@@ -94,8 +94,8 @@
     </div>
 
     <!-- 2. Header Chính (Main Navigation) -->
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div class="flex items-center justify-between h-16 sm:h-20 gap-3 sm:gap-6">
+    <div class="max-w-7xl 2xl:max-w-[1520px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-6">
+        <div class="flex items-center justify-between h-16 sm:h-20 gap-3 sm:gap-4 2xl:gap-3">
 
             <!-- Logo Thương Hiệu -->
             <a th:href="@{/}" class="flex-shrink-0 flex items-center gap-2 group transition" aria-label="VietSpecialty - Đặc Sản Vùng Miền">
@@ -103,7 +103,7 @@
             </a>
 
             <!-- Thanh Tìm Kiếm Trung Tâm (Desktop) có Autocomplete -->
-            <div class="hidden md:flex flex-1 min-w-0 max-w-xl mx-2 relative" @click.outside="suggestOpen = false">
+            <div class="hidden md:flex flex-1 min-w-[270px] max-w-xl mx-1 relative" @click.outside="suggestOpen = false">
                 <form th:action="@{/products}" method="GET" class="relative w-full">
                     <div class="relative flex items-center">
                         <span class="absolute left-3.5 flex items-center pointer-events-none text-ink-muted">
@@ -126,7 +126,7 @@
                                autocomplete="off"
                                placeholder="Tìm trà, mắm, bánh..."
                                class="w-full pl-10 pr-24 py-2.5 rounded-full border border-line bg-surface-muted/70 text-ink placeholder-ink-muted text-xs sm:text-sm focus:bg-surface focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 shadow-inner-xs transition">
-                        <button type="submit" class="absolute right-1 px-4 py-1.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-xs hover:shadow-sm transition flex items-center gap-1 active:scale-95">
+                        <button type="submit" class="absolute right-1 px-4 py-1.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-xs hover:shadow-sm transition flex items-center gap-1 active:scale-95 whitespace-nowrap shrink-0">
                             <span>Tìm kiếm</span>
                         </button>
                     </div>
@@ -154,27 +154,27 @@
             </div>
 
             <!-- Điều Hướng 4 Miền Nhanh (Desktop Large) -->
-            <nav class="hidden 2xl:flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap">
-                <a th:href="@{/regions/mien-bac}" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
+            <nav class="hidden 2xl:flex shrink-0 items-center gap-0.5 text-xs font-medium whitespace-nowrap">
+                <a th:href="@{/regions/mien-bac}" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
                     <span class="w-2 h-2 rounded-full bg-[#0F9D8A]"></span>
                     <span>Bắc Bộ</span>
                 </a>
-                <a th:href="@{/regions/mien-trung}" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
+                <a th:href="@{/regions/mien-trung}" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
                     <span class="w-2 h-2 rounded-full bg-[#E9A21F]"></span>
                     <span>Miền Trung</span>
                 </a>
-                <a th:href="@{/regions/tay-nguyen}" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
+                <a th:href="@{/regions/tay-nguyen}" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
                     <span class="w-2 h-2 rounded-full bg-[#8B5E3C]"></span>
                     <span>Tây Nguyên</span>
                 </a>
-                <a th:href="@{/regions/mien-nam}" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
+                <a th:href="@{/regions/mien-nam}" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-muted transition text-ink">
                     <span class="w-2 h-2 rounded-full bg-[#E8704A]"></span>
                     <span>Nam Bộ</span>
                 </a>
             </nav>
 
             <!-- Tác Vụ Phải: Bản đồ đặc sản, Tất cả đặc sản, Yêu thích, Giỏ hàng, Thông báo, Tài khoản -->
-            <div class="flex shrink-0 items-center space-x-1 sm:space-x-2">
+            <div class="flex shrink-0 items-center gap-1 sm:gap-1.5">
 
                 <!-- Nút Bản Đồ Đặc Sản -->
                 <a th:href="@{/explore}"

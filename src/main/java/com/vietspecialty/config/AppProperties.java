@@ -80,6 +80,11 @@ public class AppProperties {
         private String payUrl = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
         private String returnUrl = "http://localhost:8080/payment/vnpay/return";
         private boolean processOnReturn = true;
+        private boolean localSandboxEnabled = true;
+        private String qrBankCode = "";
+        private String qrAccountNo = "";
+        private String qrAccountName = "";
+        private String qrTemplate = "compact2";
 
         public String getTmnCode() {
             return (tmnCode == null || tmnCode.isBlank()) ? "VIETSPEC" : tmnCode;

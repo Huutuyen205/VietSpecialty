@@ -38,7 +38,8 @@
             <a th:href="@{/cart}" class="btn btn-outline py-2.5 px-6 text-xs w-full sm:w-auto font-semibold">
                 <i data-lucide="arrow-left" class="w-4 h-4 mr-1.5"></i> Quay lại giỏ hàng
             </a>
-            <a th:href="@{/checkout}" class="btn btn-primary py-2.5 px-6 text-xs w-full sm:w-auto font-semibold">
+            <a th:href="${groupCode != null ? '/payment/vnpay/sandbox?groupCode=' + groupCode : '/checkout'}"
+               class="btn btn-primary py-2.5 px-6 text-xs w-full sm:w-auto font-semibold">
                 <i data-lucide="refresh-cw" class="w-4 h-4 mr-1.5"></i> Thử thanh toán lại
             </a>
         </div>

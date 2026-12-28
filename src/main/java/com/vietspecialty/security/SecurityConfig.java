@@ -128,6 +128,8 @@ public class SecurityConfig {
                                 "/cart/**",
                                 "/checkout/**",
                                 "/orders/**",
+                                "/payment/vnpay/sandbox",
+                                "/payment/vnpay/sandbox/**",
                                 "/api/cart/**",
                                 "/api/checkout/**",
                                 "/api/orders/**",

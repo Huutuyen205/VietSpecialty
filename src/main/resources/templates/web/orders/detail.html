@@ -335,6 +335,13 @@
                 <i data-lucide="refresh-cw" class="w-4 h-4"></i>
                 <span>Yêu cầu hoàn tiền</span>
             </button>
+            <!-- Nút Thanh toán Sandbox QR khi đơn VNPay đang chờ thanh toán -->
+            <a th:if="${order.paymentMethod.name() == 'VNPAY' and order.status.name() == 'PENDING_PAYMENT' and order.groupCode != null}"
+               th:href="@{/payment/vnpay/sandbox(groupCode=${order.groupCode})}"
+               class="btn btn-primary py-2.5 px-5 text-xs font-bold flex items-center gap-1.5">
+                <i data-lucide="qr-code" class="w-4 h-4"></i>
+                <span>Quét mã QR thanh toán ngay</span>
+            </a>
             <!-- Nút Hủy đơn nếu còn ở PENDING_PAYMENT hoặc PENDING_CONFIRM -->
             <button th:if="${order.status.name() == 'PENDING_PAYMENT' or order.status.name() == 'PENDING_CONFIRM'}"
                     @click="cancelModalOpen = true"

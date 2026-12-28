@@ -14,9 +14,14 @@ import com.vietspecialty.service.ProductCommentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -31,14 +36,36 @@ public class ProductCommentServiceImpl implements ProductCommentService {
 
     @Override
     public Page<ProductComment> getProductQuestions(Long productId, Pageable pageable) {
-        return productCommentRepository.findByProductIdAndParentIsNullAndStatusOrderByCreatedAtDesc(
-                productId, CommentStatus.VISIBLE, pageable
+        return enrichWithReplies(
+                productCommentRepository.findByProductIdAndParentIsNullAndStatusOrderByCreatedAtDesc(
+                        productId, CommentStatus.VISIBLE, pageable
+                ),
+                pageable
         );
     }
 
     @Override
     public Page<ProductComment> getShopQuestions(Long shopId, Pageable pageable) {
-        return productCommentRepository.findByProductShopIdAndParentIsNullOrderByCreatedAtDesc(shopId, pageable);
+        return enrichWithReplies(
+                productCommentRepository.findByProductShopIdAndParentIsNullOrderByCreatedAtDesc(shopId, pageable),
+                pageable
+        );
+    }
+
+    private Page<ProductComment> enrichWithReplies(Page<ProductComment> page, Pageable pageable) {
+        if (page.isEmpty()) {
+            return page;
+        }
+        List<Long> ids = page.getContent().stream().map(ProductComment::getId).toList();
+        Map<Long, ProductComment> byId = new HashMap<>(ids.size() * 2);
+        for (ProductComment comment : productCommentRepository.findWithDetailsAndRepliesByIds(ids)) {
+            byId.put(comment.getId(), comment);
+        }
+        List<ProductComment> enriched = ids.stream()
+                .map(id -> byId.getOrDefault(id, null))
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        return new PageImpl<>(enriched, pageable, page.getTotalElements());
     }
 
     @Override

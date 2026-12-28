@@ -27,19 +27,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     Optional<Order> findByCodeAndShopId(String code, Long shopId);
 
-    @EntityGraph(attributePaths = {"shop", "items"})
+    @EntityGraph(attributePaths = {"shop"})
     Page<Order> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"shop", "items"})
+    @EntityGraph(attributePaths = {"shop"})
     Page<Order> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, OrderStatus status, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"items"})
     Page<Order> findByShopIdOrderByCreatedAtDesc(Long shopId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"items"})
     Page<Order> findByShopIdAndStatusOrderByCreatedAtDesc(Long shopId, OrderStatus status, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"items"})
     @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId " +
            "AND (:status IS NULL OR o.status = :status) " +
            "AND (:search IS NULL OR LOWER(o.code) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(o.receiverName) LIKE LOWER(CONCAT('%', :search, '%')) OR o.receiverPhone LIKE CONCAT('%', :search, '%')) " +
@@ -51,10 +48,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("SELECT o FROM Order o WHERE o.status = com.vietspecialty.domain.enums.OrderStatus.SHIPPING AND o.shippedAt <= :cutoffTime")
     List<Order> findOrdersForAutoDeliver(@Param("cutoffTime") LocalDateTime cutoffTime);
 
-    @EntityGraph(attributePaths = {"user", "shop", "items"})
+    @EntityGraph(attributePaths = {"user", "shop"})
     Page<Order> findByPaymentStatusOrderByCreatedAtDesc(OrderPaymentStatus paymentStatus, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"user", "shop", "items"})
+    @EntityGraph(attributePaths = {"user", "shop"})
     Page<Order> findByPaymentStatusInOrderByCreatedAtDesc(List<OrderPaymentStatus> paymentStatuses, Pageable pageable);
 
     long countByPaymentStatus(OrderPaymentStatus paymentStatus);
@@ -103,7 +100,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             countQuery = "SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE)
     Page<Order> findRevenueOrdersByShop(@Param("shopId") Long shopId, Pageable pageable);
 
-    @Query("SELECT DISTINCT o FROM Order o JOIN FETCH o.shop LEFT JOIN FETCH o.items i LEFT JOIN FETCH i.product WHERE o.id IN :ids")
+    @Query("SELECT DISTINCT o FROM Order o JOIN FETCH o.shop LEFT JOIN FETCH o.items WHERE o.id IN :ids")
     List<Order> findWithShopAndItemsByIds(@Param("ids") List<Long> ids);
 
     @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId AND " + REVENUE_PREDICATE + " ORDER BY o.createdAt DESC")

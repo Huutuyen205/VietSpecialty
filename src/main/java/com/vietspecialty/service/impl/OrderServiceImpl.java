@@ -568,13 +568,10 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     public Page<OrderSummaryResponse> getBuyerOrders(Long userId, OrderStatus status, Pageable pageable) {
-        Page<Order> orderPage;
-        if (status != null) {
-            orderPage = orderRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, status, pageable);
-        } else {
-            orderPage = orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
-        }
-        return orderPage.map(OrderMapper::toSummary);
+        Page<Order> orderPage = (status != null)
+                ? orderRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, status, pageable)
+                : orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
+        return toSummaryPage(orderPage, pageable);
     }
 
     @Override
@@ -622,13 +619,18 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     public Page<OrderSummaryResponse> getSellerOrders(Long shopId, OrderStatus status, String search, Pageable pageable) {
-        return orderRepository.searchSellerOrders(shopId, status, (search != null && !search.isBlank()) ? search.trim() : null, pageable)
-                .map(OrderMapper::toSummary);
+        Page<Order> orderPage = orderRepository.searchSellerOrders(
+                shopId, status, (search != null && !search.isBlank()) ? search.trim() : null, pageable
+        );
+        return toSummaryPage(orderPage, pageable);
     }
 
     @Override
     public Page<OrderSummaryResponse> getSellerRevenueOrders(Long shopId, Pageable pageable) {
-        Page<Order> page = orderRepository.findRevenueOrdersByShop(shopId, pageable);
+        return toSummaryPage(orderRepository.findRevenueOrdersByShop(shopId, pageable), pageable);
+    }
+
+    private Page<OrderSummaryResponse> toSummaryPage(Page<Order> page, Pageable pageable) {
         if (page.isEmpty()) {
             return page.map(OrderMapper::toSummary);
         }

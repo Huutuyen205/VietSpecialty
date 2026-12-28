@@ -85,6 +85,11 @@ app:
     pay-url: ${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
     return-url: ${VNPAY_RETURN_URL:http://localhost:8080/payment/vnpay/return}
     process-on-return: true
+    local-sandbox-enabled: ${VNPAY_LOCAL_SANDBOX_ENABLED:true}
+    qr-bank-code: ${VNPAY_QR_BANK_CODE:}
+    qr-account-no: ${VNPAY_QR_ACCOUNT_NO:}
+    qr-account-name: ${VNPAY_QR_ACCOUNT_NAME:}
+    qr-template: ${VNPAY_QR_TEMPLATE:compact2}
 
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
