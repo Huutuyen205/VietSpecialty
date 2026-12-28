@@ -34,6 +34,7 @@
         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
         <input type="hidden" name="checkoutToken" th:value="${preview.checkoutToken}">
         <input type="hidden" name="systemVoucherCode" th:value="${selectedSystemVoucher}">
+        <input type="hidden" name="sandboxGateway" value="true" th:if="${localSandboxEnabled}">
 
         <!-- CỘT TRÁI (2/3): ĐỊA CHỈ, VẬN CHUYỂN, SẢN PHẨM & PHƯƠNG THỨC THANH TOÁN -->
         <div class="lg:col-span-2 space-y-6">
@@ -380,7 +381,7 @@
                                     <span>Cổng thanh toán điện tử VNPAY</span>
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-100 text-primary-800">Khuyên dùng</span>
                                 </div>
-                                <p class="text-ink-muted text-[11px] mt-0.5">Hỗ trợ VNPAY-QR, Thẻ ATM 40+ ngân hàng nội địa, Visa/Mastercard</p>
+                                <p class="text-ink-muted text-[11px] mt-0.5">Hỗ trợ VietQR động đúng số tiền (tự cấu hình tài khoản ngân hàng) &amp; giả lập VNPay Sandbox</p>
                             </div>
                         </div>
                         <div class="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-extrabold text-xs">

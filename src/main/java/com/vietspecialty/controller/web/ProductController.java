@@ -21,6 +21,7 @@ import com.vietspecialty.repository.UserRepository;
 import com.vietspecialty.security.CurrentUser;
 import com.vietspecialty.security.CustomUserDetails;
 import com.vietspecialty.service.CatalogService;
+import com.vietspecialty.service.ProductCommentService;
 import com.vietspecialty.service.ProductService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +51,7 @@ public class ProductController {
     private final ProductService productService;
     private final CatalogService catalogService;
     private final ProvinceRepository provinceRepository;
+    private final ProductCommentService productCommentService;
     private final ProductCommentRepository productCommentRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
@@ -132,10 +134,9 @@ public class ProductController {
         Integer regionId = product.region() != null ? product.region().id() : null;
         List<ProductCardResponse> relatedProducts = productService.getRelatedProducts(product.id(), categoryId, regionId, 6);
 
-        Page<ProductComment> commentsPage = productCommentRepository
-                .findByProductIdAndParentIsNullAndStatusOrderByCreatedAtDesc(
-                        product.id(), CommentStatus.VISIBLE, PageRequest.of(0, 20)
-                );
+        Page<ProductComment> commentsPage = productCommentService.getProductQuestions(
+                product.id(), PageRequest.of(0, 20)
+        );
 
         model.addAttribute("product", product);
         model.addAttribute("relatedProducts", relatedProducts);

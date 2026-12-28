@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -68,7 +69,7 @@ public class DataInitializer implements CommandLineRunner {
         log.info("Bắt đầu khởi tạo dữ liệu mẫu 30 Đặc sản OCOP 3 miền...");
 
         // 1. Khởi tạo tài khoản demo
-        String defaultPasswordHash = passwordEncoder.encode("Password123@");
+        String defaultPasswordHash = passwordEncoder.encode(resolveDemoPassword());
 
         getOrCreateUser("buyer@vietspecialty.vn", "Nguyễn Khách Mua Hàng", "0912345678", Role.USER, defaultPasswordHash);
         User sellerBac = getOrCreateUser("seller_bac@vietspecialty.vn", "Nguyễn Văn Đạt (Trà Tân Cương)", "0988111222", Role.SELLER, defaultPasswordHash);
@@ -132,6 +133,15 @@ public class DataInitializer implements CommandLineRunner {
         initSampleVouchers(sellerBac, shopBac);
 
         log.info("Khởi tạo thành công 30 Đặc sản OCOP 3 miền và 3 gian hàng chính hãng!");
+    }
+
+    String resolveDemoPassword() {
+        String configured = appProperties.getDemoPassword();
+        if (configured == null || configured.isBlank()) {
+            log.warn("Chưa đặt DEMO_PASSWORD: tài khoản mẫu dùng mật khẩu ngẫu nhiên và không đăng nhập được.");
+            return UUID.randomUUID().toString();
+        }
+        return configured.trim();
     }
 
     private void initSampleVouchers(User sellerBac, Shop shopBac) {
