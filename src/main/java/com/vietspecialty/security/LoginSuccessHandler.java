@@ -4,6 +4,7 @@ import com.vietspecialty.domain.entity.User;
 import com.vietspecialty.domain.enums.Role;
 import com.vietspecialty.repository.ChatConversationRepository;
 import com.vietspecialty.repository.UserRepository;
+import com.vietspecialty.service.WishlistService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -27,6 +28,7 @@ public class LoginSuccessHandler extends SavedRequestAwareAuthenticationSuccessH
     private final RequestCache requestCache = new HttpSessionRequestCache();
     private final ChatConversationRepository chatConversationRepository;
     private final UserRepository userRepository;
+    private final WishlistService wishlistService;
 
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication)
@@ -36,9 +38,10 @@ public class LoginSuccessHandler extends SavedRequestAwareAuthenticationSuccessH
             log.info("User logged in successfully: id={}, email={}, role={}",
                     userDetails.getId(), userDetails.getEmail(), userDetails.getRole());
 
-            // Gắn user_id vào phiên chat ẩn danh nếu có trong session
+            // Gắn user_id vào phiên chat ẩn danh & gộp danh sách yêu thích khách vãng lai nếu có trong session
             HttpSession session = request.getSession(false);
             if (session != null) {
+                wishlistService.mergeGuestSessionWishlistOnLogin(userDetails.getId(), session);
                 String chatKey = (String) session.getAttribute("VS_CHAT_KEY");
                 if (chatKey != null) {
                     chatConversationRepository.findByChatKey(chatKey).ifPresent(conv -> {

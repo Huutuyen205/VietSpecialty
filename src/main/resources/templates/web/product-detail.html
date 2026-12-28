@@ -251,12 +251,15 @@
 
                     <!-- Nút Yêu thích Wishlist -->
                     <button type="button"
+                            th:with="inWishlist=${wishlistIds != null and wishlistIds.contains(product.id)}"
                             th:data-wishlist-id="${product.id}"
+                            th:attr="data-wishlisted=${inWishlist}, aria-pressed=${inWishlist}"
                             th:onclick="'window.toggleWishlistItem && window.toggleWishlistItem(' + ${product.id} + ', this)'"
-                            class="wishlist-btn sm:col-span-2 btn btn-outline py-3.5 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 text-ink-muted hover:text-danger hover:border-danger/40 shadow-2xs active:scale-95"
+                            class="wishlist-btn sm:col-span-2 btn btn-outline py-3.5 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 hover:text-danger hover:border-danger/40 shadow-2xs active:scale-95"
+                            th:classappend="${inWishlist} ? ' text-danger border-danger/40 is-wishlisted' : ' text-ink-muted'"
                             title="Lưu vào đặc sản yêu thích"
                             aria-label="Lưu vào đặc sản yêu thích">
-                        <i data-lucide="heart" class="w-4 h-4"></i>
+                        <i data-lucide="heart" class="w-4 h-4" th:classappend="${inWishlist} ? ' fill-current' : ''"></i>
                         <span class="sm:hidden">Yêu thích</span>
                     </button>
                 </div>
@@ -508,18 +511,30 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div class="p-5 rounded-2xl border border-line bg-surface-muted/40 space-y-2">
                     <div class="w-9 h-9 rounded-xl bg-primary-100 text-primary-700 flex items-center justify-center font-bold">1</div>
-                    <h5 class="font-bold text-sm text-ink">100% Nguồn Gốc Rõ Ràng</h5>
-                    <p class="text-xs text-ink-muted">Cam kết sản phẩm đặc sản đúng vùng miền, hợp tác trực tiếp với các HTX và hộ sản xuất uy tín.</p>
+                    <h5 class="font-bold text-sm text-ink">Nguồn Gốc &amp; Thông Tin Minh Bạch</h5>
+                    <p class="text-xs text-ink-muted">Công bố rõ địa phương xuất xứ và gian hàng cung ứng; hạng sao OCOP chỉ hiển thị khi đã được quản trị viên hệ thống xác nhận.</p>
                 </div>
                 <div class="p-5 rounded-2xl border border-line bg-surface-muted/40 space-y-2">
                     <div class="w-9 h-9 rounded-xl bg-secondary-100 text-secondary-600 flex items-center justify-center font-bold">2</div>
-                    <h5 class="font-bold text-sm text-ink">Đổi Trả Trong 48 Giờ</h5>
-                    <p class="text-xs text-ink-muted">Hoàn tiền hoặc đổi sản phẩm mới ngay nếu hàng bị hỏng, bể vỡ do vận chuyển hoặc không đúng mô tả.</p>
+                    <h5 class="font-bold text-sm text-ink">Kiểm Hàng &amp; Hoàn Tiền (48 Giờ)</h5>
+                    <p class="text-xs text-ink-muted">Đơn đã thanh toán và đã giao có thể gửi yêu cầu hoàn tiền trên trang chi tiết đơn (ưu tiên trong 48 giờ khi hàng hư hỏng, bể vỡ hoặc sai mô tả) để Ban quản trị xét duyệt.</p>
                 </div>
                 <div class="p-5 rounded-2xl border border-line bg-surface-muted/40 space-y-2">
                     <div class="w-9 h-9 rounded-xl bg-accent-50 text-accent-500 flex items-center justify-center font-bold">3</div>
-                    <h5 class="font-bold text-sm text-ink">Bảo Quản Chuẩn Nông Sản</h5>
-                    <p class="text-xs text-ink-muted">Đóng gói chuyên dụng, hút chân không và giao nhanh để giữ trọn hương vị tươi ngon đặc trưng.</p>
+                    <h5 class="font-bold text-sm text-ink">Đóng Gói Theo Gian Hàng &amp; Quà Biếu</h5>
+                    <p class="text-xs text-ink-muted">Mỗi gian hàng đóng kiện riêng theo quy cách bảo quản công bố trên từng món; hỗ trợ chọn hộp quà biếu kèm thiệp chúc mừng ở bước thanh toán.</p>
+                </div>
+            </div>
+            <div class="p-4 rounded-2xl bg-surface-muted/50 border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <span class="text-ink-muted">Xem đầy đủ điều kiện hủy đơn, các bước bấm <strong>Yêu cầu hoàn tiền</strong> trên trang đơn hàng và quy cách đóng gói kiện hàng:</span>
+                <div class="flex flex-wrap items-center gap-3 shrink-0 font-semibold">
+                    <a th:href="@{/policies/return-and-inspection}" class="text-primary-700 hover:underline inline-flex items-center gap-1">
+                        <span>Chính sách kiểm hàng &amp; Đổi trả</span>
+                        <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                    </a>
+                    <a th:href="@{/policies/packaging-standards}" class="text-ink hover:text-primary-700 hover:underline inline-flex items-center gap-1">
+                        <span>Quy chuẩn đóng gói đặc sản</span>
+                    </a>
                 </div>
             </div>
         </div>

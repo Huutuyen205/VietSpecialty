@@ -5,25 +5,31 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vietspecialty.config.AppProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
 
+import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class GeminiClient {
+
+    private static final String DEFAULT_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+    private static final long MIN_ATTEMPT_BUDGET_MS = 150L;
 
     private final AppProperties appProperties;
     private final ObjectMapper objectMapper;
@@ -36,18 +42,19 @@ public class GeminiClient {
     );
 
     private final HttpClient sharedHttpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
+            .connectTimeout(Duration.ofSeconds(5))
             .build();
-    private final Map<Integer, RestClient> restClientsByTimeout = new ConcurrentHashMap<>();
 
-    private RestClient getRestClient(int timeoutSeconds) {
-        return restClientsByTimeout.computeIfAbsent(timeoutSeconds, t -> {
-            JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(sharedHttpClient);
-            requestFactory.setReadTimeout(Duration.ofSeconds(t));
-            return RestClient.builder()
-                    .requestFactory(requestFactory)
-                    .build();
-        });
+    // Cho phép ghi đè URL gốc và thời hạn tổng trong bài test với HTTP stub nội bộ
+    private volatile String apiBaseUrl = DEFAULT_API_BASE_URL;
+    private volatile Duration totalTimeoutOverride;
+
+    void setApiBaseUrlForTesting(String apiBaseUrl) {
+        this.apiBaseUrl = (apiBaseUrl == null || apiBaseUrl.isBlank()) ? DEFAULT_API_BASE_URL : apiBaseUrl;
+    }
+
+    void setTotalTimeoutOverrideForTesting(Duration totalTimeoutOverride) {
+        this.totalTimeoutOverride = totalTimeoutOverride;
     }
 
     /**
@@ -59,7 +66,8 @@ public class GeminiClient {
 
     /**
      * Gửi yêu cầu hội thoại đa lượt (Multi-turn Conversational RAG) tới Gemini REST API.
-     * Tự động kiểm tra định dạng API Key (bắt đầu bằng "AIza" hoặc "AQ.") và hỗ trợ fallback model.
+     * Tự động kiểm tra định dạng API Key (bắt đầu bằng "AIza" hoặc "AQ.") và giới hạn tổng thời gian
+     * trên toàn bộ lần thử bao gồm cả các model dự phòng.
      */
     public String generateMultiTurnContent(
             String systemInstruction,
@@ -80,27 +88,75 @@ public class GeminiClient {
         String configuredModel = appProperties.getAi().getGemini().getModel();
         List<String> candidateModels = buildCandidateModels(configuredModel);
 
-        Map<String, Object> requestBody = buildRequestBody(systemInstruction, historyTurns, currentMessage);
+        String requestJson;
+        try {
+            Map<String, Object> requestBody = buildRequestBody(systemInstruction, historyTurns, currentMessage);
+            requestJson = objectMapper.writeValueAsString(requestBody);
+        } catch (Exception e) {
+            log.warn("Không thể tuần tự hóa request gửi Gemini: {}", e.getMessage());
+            return null;
+        }
 
-        int timeoutSeconds = Math.max(4, Math.min(30, appProperties.getAi().getGemini().getTimeoutSeconds()));
-        RestClient restClient = getRestClient(timeoutSeconds);
+        long totalBudgetMs = resolveTotalTimeoutMillis();
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalBudgetMs);
+        String baseUrl = this.apiBaseUrl;
 
-        for (String model : candidateModels) {
+        for (int i = 0; i < candidateModels.size(); i++) {
+            String model = candidateModels.get(i);
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+            if (remainingMs < MIN_ATTEMPT_BUDGET_MS) {
+                log.warn("Hết tổng thời gian chờ Gemini ({}ms), bỏ qua model {} và các model dự phòng còn lại.",
+                        totalBudgetMs, model);
+                break;
+            }
+
+            boolean hasMoreModels = i < candidateModels.size() - 1;
+            long attemptTimeoutMs = hasMoreModels && remainingMs >= MIN_ATTEMPT_BUDGET_MS * 2
+                    ? Math.max(MIN_ATTEMPT_BUDGET_MS, (remainingMs * 2L) / 3L)
+                    : remainingMs;
+
             try {
-                String url = "https://generativelanguage.googleapis.com/v1beta/models/"
-                        + model + ":generateContent";
-
-                byte[] responseBytes = restClient.post()
-                        .uri(url)
+                String url = baseUrl + "/" + model + ":generateContent";
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .timeout(Duration.ofMillis(attemptTimeoutMs))
                         .header("x-goog-api-key", apiKey)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(requestBody)
-                        .retrieve()
-                        .body(byte[].class);
+                        .header("Accept", "application/json")
+                        .header("Content-Type", "application/json; charset=UTF-8")
+                        .POST(HttpRequest.BodyPublishers.ofString(requestJson, StandardCharsets.UTF_8))
+                        .build();
 
-                String responseJson = responseBytes != null
-                        ? new String(responseBytes, StandardCharsets.UTF_8)
+                // Dùng sendAsync + future.get có thời hạn để giới hạn bao trùm cả phần đọc response body (tránh treo sau khi nhận header)
+                CompletableFuture<HttpResponse<byte[]>> future =
+                        sharedHttpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<byte[]> response;
+                try {
+                    response = future.get(attemptTimeoutMs, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException te) {
+                    future.cancel(true);
+                    log.warn("Gemini API call timed out after {}ms on model {}. Trying fallback if available.",
+                            attemptTimeoutMs, model);
+                    continue;
+                } catch (ExecutionException ee) {
+                    Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+                    log.warn("Gemini API call failed on model {} ({}). Trying fallback if available.",
+                            model, cause.getClass().getSimpleName());
+                    continue;
+                } catch (InterruptedException ie) {
+                    future.cancel(true);
+                    Thread.currentThread().interrupt();
+                    log.warn("Gemini API call interrupted on model {}.", model);
+                    return null;
+                }
+
+                int status = response.statusCode();
+                if (status < 200 || status >= 300) {
+                    log.warn("Gemini API trả HTTP {} cho model {}. Thử model dự phòng nếu còn thời gian.", status, model);
+                    continue;
+                }
+
+                String responseJson = response.body() != null
+                        ? new String(response.body(), StandardCharsets.UTF_8)
                         : null;
 
                 String extracted = extractResponseText(responseJson);
@@ -108,11 +164,21 @@ public class GeminiClient {
                     return extracted;
                 }
             } catch (Exception e) {
-                log.warn("Gemini API call failed on model {}: {}. Trying fallback if available.", model, e.getMessage());
+                log.warn("Gemini API call failed on model {} ({}). Trying fallback if available.",
+                        model, e.getClass().getSimpleName());
             }
         }
 
         return null;
+    }
+
+    private long resolveTotalTimeoutMillis() {
+        Duration override = this.totalTimeoutOverride;
+        if (override != null && !override.isNegative() && !override.isZero()) {
+            return override.toMillis();
+        }
+        int timeoutSeconds = Math.max(4, Math.min(30, appProperties.getAi().getGemini().getTimeoutSeconds()));
+        return timeoutSeconds * 1000L;
     }
 
     /** LLM có thể được gọi hay không (có khóa Google AI Studio hợp lệ). */
@@ -170,7 +236,8 @@ public class GeminiClient {
             String combined = sb.toString().trim();
             return combined.isBlank() ? null : combined;
         } catch (Exception e) {
-            log.warn("Failed to parse Gemini response JSON: {}", e.getMessage());
+            // Không ghi e.getMessage() vì Jackson có thể in lại token thô từ đầu ra mô hình
+            log.warn("Failed to parse Gemini response JSON ({})", e.getClass().getSimpleName());
             return null;
         }
     }

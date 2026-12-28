@@ -4,6 +4,7 @@ import com.vietspecialty.domain.entity.User;
 import com.vietspecialty.domain.enums.Role;
 import com.vietspecialty.repository.ChatConversationRepository;
 import com.vietspecialty.repository.UserRepository;
+import com.vietspecialty.service.WishlistService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -32,6 +33,7 @@ public class GoogleAuthSuccessHandler {
     private final SessionRegistry sessionRegistry;
     private final ChatConversationRepository chatConversationRepository;
     private final UserRepository userRepository;
+    private final WishlistService wishlistService;
 
     /**
      * Nạp CustomUserDetails vào SecurityContextHolder và HttpSession, đồng thời trả về URL đích theo Role.
@@ -55,6 +57,7 @@ public class GoogleAuthSuccessHandler {
         HttpSession session = request.getSession(true);
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
         sessionRegistry.registerNewSession(session.getId(), userDetails);
+        wishlistService.mergeGuestSessionWishlistOnLogin(userDetails.getId(), session);
 
         // Liên kết lịch sử trò chuyện Chatbot AI ẩn danh trong session (nếu có) với tài khoản vừa đăng nhập
         String chatKey = (String) session.getAttribute("VS_CHAT_KEY");

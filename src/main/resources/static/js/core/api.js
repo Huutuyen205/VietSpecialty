@@ -135,69 +135,272 @@ window.refreshCartBadge = function() {
 };
 
 /**
- * Quản lý danh sách Yêu thích (Wishlist) đồng bộ LocalStorage & Server Session
+ * Danh sách Yêu thích (Wishlist): máy chủ là nguồn dữ liệu duy nhất.
+ * Trạng thái ban đầu đọc từ thuộc tính server render trên <header>, cập nhật hoàn toàn theo phản hồi từ máy chủ.
  */
-window.toggleWishlistItem = async function(productId, btnEl) {
-    if (!productId) return;
-    const id = Number(productId);
-    let ids = [];
-    try {
-        ids = JSON.parse(localStorage.getItem('vs_wishlist_ids') || '[]');
-        if (!Array.isArray(ids)) ids = [];
-    } catch (e) {
-        ids = [];
+(function() {
+    const wishlistState = {
+        initialized: false,
+        ids: new Set(),
+        pendingIds: new Set(),
+        toggleQueue: Promise.resolve()
+    };
+
+    function getHeaderElement() {
+        return document.querySelector('header[data-wl-owner]') || document.querySelector('header[data-wishlist-ids]');
     }
 
-    const idx = ids.indexOf(id);
-    let added = false;
-    if (idx >= 0) {
-        ids.splice(idx, 1);
-        added = false;
-    } else {
-        ids.push(id);
-        added = true;
+    function parseCsvIds(csv) {
+        const parsed = new Set();
+        if (!csv) return parsed;
+        String(csv).split(',').forEach(part => {
+            const num = Number(part.trim());
+            if (Number.isInteger(num) && num > 0) {
+                parsed.add(num);
+            }
+        });
+        return parsed;
     }
-    localStorage.setItem('vs_wishlist_ids', JSON.stringify(ids));
-    window.syncWishlistButtons();
-    window.dispatchEvent(new CustomEvent('wishlist-updated'));
 
-    try {
-        const token = api.getCsrfToken();
-        const headerName = api.getCsrfHeader();
-        const headers = { 'Accept': 'application/json' };
-        if (token && headerName) headers[headerName] = token;
-        await fetch('/wishlist/toggle/' + id, { method: 'POST', headers });
-    } catch (e) {}
-
-    if (window.toast) {
-        window.toast.success(added ? 'Đã lưu đặc sản vào danh sách yêu thích' : 'Đã bỏ khỏi danh sách yêu thích');
+    function ensureInitialized() {
+        if (wishlistState.initialized) {
+            return wishlistState.ids;
+        }
+        const headerEl = getHeaderElement();
+        if (headerEl) {
+            wishlistState.ids = parseCsvIds(headerEl.getAttribute('data-wishlist-ids') || '');
+            wishlistState.initialized = true;
+        }
+        return wishlistState.ids;
     }
-};
 
-window.syncWishlistButtons = function() {
-    let ids = [];
-    try {
-        ids = JSON.parse(localStorage.getItem('vs_wishlist_ids') || '[]');
-    } catch (e) {
-        ids = [];
+    function updateHeaderAttributes(idsSet, count) {
+        const headerEl = getHeaderElement();
+        if (!headerEl) return;
+        const csv = Array.from(idsSet).join(',');
+        headerEl.setAttribute('data-wishlist-ids', csv);
+        headerEl.setAttribute('data-wishlist-count', String(count));
     }
-    document.querySelectorAll('[data-wishlist-id]').forEach(btn => {
-        const pid = Number(btn.getAttribute('data-wishlist-id'));
-        const isFav = ids.includes(pid);
+
+    function applyHeartState(btn, isFav) {
+        if (!btn) return;
+        btn.setAttribute('data-wishlisted', isFav ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
         if (isFav) {
-            btn.classList.add('text-danger', 'border-danger/40');
+            btn.classList.add('text-danger', 'border-danger/40', 'is-wishlisted');
             btn.classList.remove('text-ink-muted');
-            const svg = btn.querySelector('svg');
-            if (svg) svg.classList.add('fill-current');
         } else {
-            btn.classList.remove('text-danger', 'border-danger/40');
+            btn.classList.remove('text-danger', 'border-danger/40', 'is-wishlisted');
             btn.classList.add('text-ink-muted');
-            const svg = btn.querySelector('svg');
-            if (svg) svg.classList.remove('fill-current');
+        }
+        btn.querySelectorAll('svg, [data-lucide="heart"]').forEach(icon => {
+            if (isFav) {
+                icon.classList.add('fill-current');
+            } else {
+                icon.classList.remove('fill-current');
+            }
+        });
+    }
+
+    window.isProductWishlisted = function(productId) {
+        const id = Number(productId);
+        if (!Number.isInteger(id) || id <= 0) return false;
+        return ensureInitialized().has(id);
+    };
+
+    window.syncWishlistButtons = function(root) {
+        const idsSet = ensureInitialized();
+        const scope = (root && typeof root.querySelectorAll === 'function') ? root : document;
+        scope.querySelectorAll('[data-wishlist-id]').forEach(btn => {
+            const pid = Number(btn.getAttribute('data-wishlist-id'));
+            if (Number.isInteger(pid) && pid > 0) {
+                applyHeartState(btn, idsSet.has(pid));
+            }
+        });
+    };
+
+    window.toggleWishlistItem = function(productId, btnEl) {
+        const id = Number(productId);
+        if (!Number.isInteger(id) || id <= 0) return Promise.resolve();
+        if (wishlistState.pendingIds.has(id)) return Promise.resolve();
+
+        ensureInitialized();
+        wishlistState.pendingIds.add(id);
+        if (btnEl) {
+            btnEl.setAttribute('aria-busy', 'true');
+        }
+
+        const runToggle = async () => {
+            try {
+                const headers = { 'Accept': 'application/json' };
+                const token = api.getCsrfToken();
+                const headerName = api.getCsrfHeader();
+                if (token && headerName) {
+                    headers[headerName] = token;
+                }
+                const headerEl = getHeaderElement();
+                const owner = headerEl ? (headerEl.getAttribute('data-wl-owner') || '') : '';
+                if (owner) {
+                    headers['X-Wishlist-Owner'] = owner;
+                }
+
+                const response = await fetch('/api/wishlist/toggle/' + encodeURIComponent(id), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers
+                });
+
+                if (response.redirected) {
+                    if (window.toast) {
+                        window.toast.error('Phiên đăng nhập đã hết hạn, vui lòng tải lại trang hoặc đăng nhập lại.');
+                    }
+                    return;
+                }
+
+                const contentType = response.headers.get('content-type') || '';
+                let data = null;
+                if (contentType.includes('application/json')) {
+                    try {
+                        data = await response.json();
+                    } catch (e) {
+                        data = null;
+                    }
+                }
+
+                if (response.status === 401) {
+                    if (window.toast) {
+                        window.toast.error((data && data.message) || 'Phiên đăng nhập đã hết hạn, vui lòng tải lại trang hoặc đăng nhập lại.');
+                    }
+                    return;
+                }
+
+                if (response.status === 403) {
+                    if (window.toast) {
+                        window.toast.error((data && data.message) || 'Phiên làm việc đã hết hạn hoặc không hợp lệ. Vui lòng tải lại trang.');
+                    }
+                    return;
+                }
+
+                if (!response.ok || !data || data.success !== true) {
+                    if (window.toast) {
+                        window.toast.error((data && data.message) || 'Không thể cập nhật danh sách yêu thích. Vui lòng thử lại.');
+                    }
+                    return;
+                }
+
+                if (Array.isArray(data.ids)) {
+                    const nextSet = new Set();
+                    data.ids.forEach(raw => {
+                        const n = Number(raw);
+                        if (Number.isInteger(n) && n > 0) nextSet.add(n);
+                    });
+                    wishlistState.ids = nextSet;
+                } else if (data.added) {
+                    wishlistState.ids.add(id);
+                } else {
+                    wishlistState.ids.delete(id);
+                }
+                wishlistState.initialized = true;
+
+                const count = (typeof data.count === 'number' && data.count >= 0) ? data.count : wishlistState.ids.size;
+                updateHeaderAttributes(wishlistState.ids, count);
+                window.syncWishlistButtons();
+                window.dispatchEvent(new CustomEvent('wishlist-updated', {
+                    detail: {
+                        count,
+                        added: Boolean(data.added),
+                        productId: id,
+                        ids: Array.from(wishlistState.ids)
+                    }
+                }));
+
+                if (window.toast) {
+                    const msg = data.message || (data.added
+                        ? 'Đã thêm đặc sản vào danh sách yêu thích'
+                        : 'Đã bỏ khỏi danh sách yêu thích');
+                    window.toast.success(msg);
+                }
+            } catch (err) {
+                if (window.toast) {
+                    window.toast.error('Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.');
+                }
+            } finally {
+                wishlistState.pendingIds.delete(id);
+                if (btnEl) {
+                    btnEl.removeAttribute('aria-busy');
+                }
+            }
+        };
+
+        const next = wishlistState.toggleQueue.then(runToggle, runToggle);
+        wishlistState.toggleQueue = next.catch(() => {});
+        return next;
+    };
+
+    async function refreshWishlistFromServer() {
+        try {
+            const response = await fetch('/api/wishlist/ids', {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!response.ok || response.redirected) return;
+            const data = await response.json();
+            if (!data || data.success !== true || !Array.isArray(data.ids)) return;
+
+            const nextSet = new Set();
+            data.ids.forEach(raw => {
+                const n = Number(raw);
+                if (Number.isInteger(n) && n > 0) nextSet.add(n);
+            });
+            wishlistState.ids = nextSet;
+            wishlistState.initialized = true;
+
+            const count = (typeof data.count === 'number' && data.count >= 0) ? data.count : nextSet.size;
+            updateHeaderAttributes(nextSet, count);
+            window.syncWishlistButtons();
+            window.dispatchEvent(new CustomEvent('wishlist-updated', {
+                detail: { count, ids: Array.from(nextSet) }
+            }));
+        } catch (e) {
+            // Giữ nguyên trạng thái hiện tại nếu ngoại tuyến khi quay lại từ bộ nhớ đệm
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        ensureInitialized();
+        window.syncWishlistButtons();
+
+        if (document.body && typeof MutationObserver !== 'undefined') {
+            let syncScheduled = false;
+            const observer = new MutationObserver((mutations) => {
+                let hasWishlistButton = false;
+                for (const m of mutations) {
+                    if (m.type !== 'childList' || !m.addedNodes) continue;
+                    for (const node of m.addedNodes) {
+                        if (!node || node.nodeType !== 1) continue;
+                        if (node.hasAttribute('data-wishlist-id') || node.querySelector('[data-wishlist-id]')) {
+                            hasWishlistButton = true;
+                            break;
+                        }
+                    }
+                    if (hasWishlistButton) break;
+                }
+                if (hasWishlistButton && !syncScheduled) {
+                    syncScheduled = true;
+                    window.requestAnimationFrame(() => {
+                        syncScheduled = false;
+                        window.syncWishlistButtons();
+                    });
+                }
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
         }
     });
-};
 
-document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(() => window.syncWishlistButtons(), 100);
-});
+    window.addEventListener('pageshow', (event) => {
+        if (event && event.persisted) {
+            refreshWishlistFromServer();
+        }
+    });
+})();

@@ -89,6 +89,11 @@ public class VoucherServiceImpl implements VoucherService {
 
     @Override
     public BigDecimal calculateDiscount(Voucher voucher, BigDecimal orderAmount) {
+        return computeDiscount(voucher, orderAmount);
+    }
+
+    /** Công thức tính giảm giá dùng chung giữa checkout và chatbot (làm tròn HALF_UP, không vượt giá trị hàng). */
+    public static BigDecimal computeDiscount(Voucher voucher, BigDecimal orderAmount) {
         if (voucher == null || orderAmount == null || orderAmount.compareTo(BigDecimal.ZERO) <= 0) {
             return BigDecimal.ZERO;
         }
@@ -105,7 +110,6 @@ public class VoucherServiceImpl implements VoucherService {
             discount = voucher.getDiscountValue();
         }
 
-        // Không bao giờ giảm vượt quá giá trị đơn hàng
         if (discount.compareTo(orderAmount) > 0) {
             discount = orderAmount;
         }

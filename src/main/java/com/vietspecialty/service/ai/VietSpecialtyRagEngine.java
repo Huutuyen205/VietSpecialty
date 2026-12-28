@@ -8,8 +8,12 @@ import com.vietspecialty.domain.entity.User;
 import com.vietspecialty.domain.entity.Voucher;
 import com.vietspecialty.domain.enums.ChatIntent;
 import com.vietspecialty.domain.enums.DiscountType;
+import com.vietspecialty.domain.enums.OrderPaymentStatus;
+import com.vietspecialty.domain.enums.OrderStatus;
+import com.vietspecialty.domain.enums.PaymentMethod;
 import com.vietspecialty.domain.enums.Role;
 import com.vietspecialty.domain.enums.VoucherScope;
+import com.vietspecialty.service.impl.VoucherServiceImpl;
 import com.vietspecialty.util.MoneyUtils;
 import com.vietspecialty.util.VietnameseTextUtils;
 import lombok.RequiredArgsConstructor;
@@ -30,21 +34,31 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class VietSpecialtyRagEngine {
 
+    public static final String MISSING_INFO_VI = "chưa có thông tin";
+    public static final String MISSING_INFO_EN = "no information available";
+
     private final AppProperties appProperties;
 
-    // Regex nhận diện khoảng giá / ngân sách: "dưới 400k", "tầm 500 nghìn", "300.000đ", "từ 100k đến 300k"
+    // Regex nhận diện khoảng giá / ngân sách: "dưới 400k", "dưới 2.500.000đ", "1.500.000", "từ 1.000.000 - 2.000.000", "quà tầm 1tr5"
+    private static final Pattern BUDGET_PHONE_STRIP_PATTERN = Pattern.compile(
+            "(?i)(?:\\+\\s*\\d(?:[\\s.\\-_/(),]*\\d){7,14}|(?<![\\d.,])0[1-9](?:[\\s.\\-_/(),]*\\d){7,10}(?!\\s*(?:d|dong|vnd)\\b)|(?<![\\d.,+])\\d{3}[.,]\\d{3}[.,]\\d{3,4}(?!\\s*(?:d|dong|vnd)\\b))"
+    );
+    private static final Pattern TAIL_MILLION_BUDGET_PATTERN = Pattern.compile(
+            "(?<![\\d.,+])(\\d{1,3})\\s*(?:tr|trieu)\\s*(\\d{1,3})k?\\b"
+    );
+    private static final Pattern GROUPED_THOUSANDS_ONLY = Pattern.compile("^[1-9]\\d{0,2}(?:\\.\\d{3})+$");
     private static final Pattern RANGE_BUDGET_PATTERN = Pattern.compile(
-            // Các pattern ngân sách được áp dụng trên văn bản ĐÃ BỎ DẤU (normalizeSearchText) nên viết không dấu.
-            "(?:tu|khoang)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\s*(?:den|toi|-)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\b"
+            // Các pattern ngân sách áp dụng trên văn bản ĐÃ BỎ DẤU (normalizeSearchText) nên viết không dấu.
+            "(?:(?:tu|khoang|tam|quanh|muc)\\s*)?(?<![\\d.,+])(\\d+(?:[.,]\\d+)*)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\\s*(?:den|toi|-)\\s*(\\d+(?:[.,]\\d+)*)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?(?![a-z0-9.,])"
     );
     private static final Pattern MAX_BUDGET_PATTERN = Pattern.compile(
-            "(?:duoi|nho hon|toi da|khong qua|do lai|tam|khoang|quanh|voi|under|below|less than|up to|at most|max|around|about)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
+            "(?:duoi|nho hon|toi da|khong qua|do lai|tam|khoang|quanh|voi|co|under|below|less than|up to|at most|max|around|about)\\s+(?<![\\d.,+])(?:(\\d+(?:[.,]\\d+)*)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b|([1-9]\\d{0,2}(?:\\.\\d{3})+)(?![.,]?\\d))"
     );
     private static final Pattern MIN_BUDGET_PATTERN = Pattern.compile(
-            "(?:tren|tu|lon hon|it nhat|over|above|more than|at least)\\s*(\\d+(?:[.,]\\d+)?)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b"
+            "(?:tren|tu|lon hon|it nhat|over|above|more than|at least)\\s+(?<![\\d.,+])(?:(\\d+(?:[.,]\\d+)*)\\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\\b|([1-9]\\d{0,2}(?:\\.\\d{3})+)(?![.,]?\\d))"
     );
     private static final Pattern GENERIC_PRICE_TOKEN_PATTERN = Pattern.compile(
-            "\\b(\\d{2,3})\\s*(k|nghin|ngan)\\b|\\b(\\d{3}[.,]\\d{3})\\s*(d|dong|vnd)?\\b"
+            "(?<![\\d.,+])(\\d{2,4})\\s*(k|nghin|ngan)\\b|(?<![\\d.,+])(\\d{1,3}(?:[.,]\\d{1,2})?)\\s*(tr|trieu)\\b|(?<![\\d.,+])([1-9]\\d{0,2}(?:\\.\\d{3})+)(?![.,]?\\d)(?:\\s*(d|dong|vnd)\\b|(?!\\s*(?:g|gam|gr|gram|grams|kg|ml|l|lit|m|km|cm|mm|gio|h|ngay|thang|nam|sao|luot|nguoi|hop|goi|chai|tui|hu)\\b))"
     );
 
     // Regex nhận diện số lượng mua: "lấy 2 hộp", "mua 3 gói", "4 chai", "hai hộp"
@@ -204,36 +218,47 @@ public class VietSpecialtyRagEngine {
         outSuggestedProducts.addAll(finalSuggestions);
 
         String joinedTopics = String.join(" cũng như ", topicRemarks);
+        String verifiedOcop = describeVerifiedOcopRange(finalSuggestions);
         StringBuilder sb = new StringBuilder();
         sb.append("Dạ, câu hỏi của bạn về **").append(joinedTopics)
                 .append("** thú vị quá! Tuy nhiên, mình là **Trợ lý AI Chuyên gia Ẩm thực & Đặc sản Vùng miền của sàn VietSpecialty**, ")
                 .append("nên mình xin phép không ").append(joinedTopics)
-                .append(" để tập trung 100% sở trường tư vấn các thức quà nông sản OCOP chuẩn vị quê hương cho bạn nhé! 🌾\n\n");
+                .append(" để tập trung 100% sở trường tư vấn các thức quà đặc sản vùng miền chuẩn vị quê hương cho bạn nhé! 🌾\n\n");
 
         if (categories.contains(OutOfScopeCategory.CODING_TECH) || categories.contains(OutOfScopeCategory.MATH_SCIENCE)) {
             sb.append("💡 Thay vì căng thẳng với những dòng code hay con số phương trình, bạn hãy tự thưởng cho mình một tách trà thơm hoặc cà phê nguyên chất trên **VietSpecialty** để tinh thần tỉnh táo, sáng tạo gấp đôi:\n");
         } else if (categories.contains(OutOfScopeCategory.CRYPTO_FINANCE) || categories.contains(OutOfScopeCategory.WEATHER_SPORTS)) {
             sb.append("💡 Dù thời tiết ngày mai nắng hay mưa, hay thị trường tài chính biến động thế nào, thì đầu tư cho sức khỏe và thưởng thức mồi nhắm đặc sản chuẩn gốc làng nghề tại **VietSpecialty** vẫn luôn là khoản đầu tư \"sinh lời\" chắc chắn nhất:\n");
         } else {
-            sb.append("💡 Tại sàn **VietSpecialty**, bạn có thể khám phá ngay những đặc sản OCOP 3-5 sao chính gốc từ các Hợp tác xã uy tín:\n");
+            sb.append("💡 Tại sàn **VietSpecialty**, bạn có thể khám phá ngay những đặc sản vùng miền")
+                    .append(!verifiedOcop.isEmpty() ? " " + verifiedOcop : "")
+                    .append(" chính gốc từ các Hợp tác xã uy tín:\n");
         }
 
         for (Product p : finalSuggestions) {
-            String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
-            String shopName = p.getShop() != null ? p.getShop().getName() : "HTX Đặc sản";
+            String prov = (p.getProvince() != null && p.getProvince().getName() != null && !p.getProvince().getName().isBlank())
+                    ? p.getProvince().getName() : MISSING_INFO_VI;
+            String shopName = (p.getShop() != null && p.getShop().getName() != null && !p.getShop().getName().isBlank())
+                    ? p.getShop().getName() : MISSING_INFO_VI;
             sb.append("● **").append(p.getName()).append("** (").append(prov).append(" - ").append(shopName)
                     .append("): **").append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("**");
             if (p.getOcopRating() != null) {
                 sb.append(" [Chuẩn OCOP ").append(p.getOcopRating()).append("⭐]");
             }
-            sb.append(" — ").append(p.getShortDescription() != null ? p.getShortDescription() : "Hương vị truyền thống đặc trưng.").append("\n");
+            if (p.getShortDescription() != null && !p.getShortDescription().isBlank()) {
+                sb.append(" — ").append(p.getShortDescription());
+            }
+            sb.append("\n");
         }
 
         if (!activeVouchers.isEmpty()) {
             Voucher v = activeVouchers.get(0);
+            ShippingPolicy sh = shippingPolicy();
             sb.append("\n🎁 Đặc biệt, trên sàn đang có mã ưu đãi **").append(v.getCode()).append("** (")
                     .append(formatVoucherBenefit(v)).append(" cho đơn từ ").append(MoneyUtils.formatVnd(v.getMinOrderValue()))
-                    .append(") cùng chính sách miễn phí vận chuyển tiêu chuẩn cho đơn từ **500.000₫**. Bạn muốn mình tư vấn chi tiết món nào để nhâm nhi hôm nay ạ?");
+                    .append(") cùng chính sách miễn phí vận chuyển tiêu chuẩn cho đơn từ **")
+                    .append(MoneyUtils.formatVnd(sh.freeThreshold()))
+                    .append("**. Bạn muốn mình tư vấn chi tiết món nào để nhâm nhi hôm nay ạ?");
         }
 
         return sb.toString();
@@ -246,20 +271,34 @@ public class VietSpecialtyRagEngine {
         if (message == null || message.isBlank()) {
             return new BudgetFilter(null, null);
         }
-        String norm = VietnameseTextUtils.normalizeSearchText(message);
+        String withoutPhones = BUDGET_PHONE_STRIP_PATTERN.matcher(VietnameseTextUtils.normalizeSearchText(message)).replaceAll(" ");
+        String norm = expandTailMillionTokens(withoutPhones);
 
         Matcher rangeMatcher = RANGE_BUDGET_PATTERN.matcher(norm);
-        if (rangeMatcher.find()) {
-            BigDecimal min = parseMoneyAmount(rangeMatcher.group(1), rangeMatcher.group(2));
-            BigDecimal max = parseMoneyAmount(rangeMatcher.group(3), rangeMatcher.group(4));
-            if (min != null && max != null && min.compareTo(max) <= 0) {
+        while (rangeMatcher.find()) {
+            String rawMin = rangeMatcher.group(1);
+            String unitMin = rangeMatcher.group(2);
+            String rawMax = rangeMatcher.group(3);
+            String unitMax = rangeMatcher.group(4);
+            boolean bothGrouped = GROUPED_THOUSANDS_ONLY.matcher(rawMin).matches()
+                    && GROUPED_THOUSANDS_ONLY.matcher(rawMax).matches();
+            if (unitMin == null && unitMax == null && !bothGrouped) {
+                continue;
+            }
+            String effectiveMinUnit = (unitMin == null && !GROUPED_THOUSANDS_ONLY.matcher(rawMin).matches()) ? unitMax : unitMin;
+            BigDecimal min = parseMoneyAmount(rawMin, effectiveMinUnit);
+            BigDecimal max = parseMoneyAmount(rawMax, unitMax);
+            if (min != null && max != null && min.compareTo(max) <= 0
+                    && max.compareTo(BigDecimal.valueOf(30000)) >= 0) {
                 return new BudgetFilter(min, max);
             }
         }
 
         Matcher maxMatcher = MAX_BUDGET_PATTERN.matcher(norm);
         if (maxMatcher.find()) {
-            BigDecimal max = parseMoneyAmount(maxMatcher.group(1), maxMatcher.group(2));
+            BigDecimal max = maxMatcher.group(1) != null
+                    ? parseMoneyAmount(maxMatcher.group(1), maxMatcher.group(2))
+                    : parseMoneyAmount(maxMatcher.group(3), "d");
             if (max != null) {
                 return new BudgetFilter(null, max);
             }
@@ -267,21 +306,28 @@ public class VietSpecialtyRagEngine {
 
         Matcher minMatcher = MIN_BUDGET_PATTERN.matcher(norm);
         if (minMatcher.find()) {
-            BigDecimal min = parseMoneyAmount(minMatcher.group(1), minMatcher.group(2));
+            BigDecimal min = minMatcher.group(1) != null
+                    ? parseMoneyAmount(minMatcher.group(1), minMatcher.group(2))
+                    : parseMoneyAmount(minMatcher.group(3), "d");
             if (min != null) {
                 return new BudgetFilter(min, null);
             }
         }
 
-        // Nếu người dùng viết "quà biếu 400k" hoặc "combo 500k"
-        if (norm.contains("qua") || norm.contains("bieu") || norm.contains("combo") || norm.contains("ngan sach") || norm.contains("gia")) {
+        // Nếu người dùng viết "quà biếu 400k", "mình có 1.500.000 mua quà tết", "ngân sách 2.000.000" hoặc nhắn thẳng "2 triệu" / "1,5 triệu"
+        boolean hasBudgetContext = norm.contains("qua") || norm.contains("bieu") || norm.contains("combo")
+                || norm.contains("ngan sach") || norm.contains("gia")
+                || norm.matches("^\\d+(?:[.,]\\d+)*\\s*(?:k|nghin|ngan|tr|trieu|d|dong|vnd)?$");
+        if (hasBudgetContext && !norm.contains(" vs ")) {
             Matcher tokenMatcher = GENERIC_PRICE_TOKEN_PATTERN.matcher(norm);
             if (tokenMatcher.find()) {
                 BigDecimal val;
                 if (tokenMatcher.group(1) != null) {
                     val = parseMoneyAmount(tokenMatcher.group(1), tokenMatcher.group(2));
+                } else if (tokenMatcher.group(3) != null) {
+                    val = parseMoneyAmount(tokenMatcher.group(3), tokenMatcher.group(4));
                 } else {
-                    val = parseMoneyAmount(tokenMatcher.group(3), "đ");
+                    val = parseMoneyAmount(tokenMatcher.group(5), "d");
                 }
                 if (val != null && val.compareTo(BigDecimal.valueOf(30000)) >= 0) {
                     return new BudgetFilter(null, val);
@@ -290,6 +336,25 @@ public class VietSpecialtyRagEngine {
         }
 
         return new BudgetFilter(null, null);
+    }
+
+    private String expandTailMillionTokens(String norm) {
+        Matcher m = TAIL_MILLION_BUDGET_PATTERN.matcher(norm);
+        if (!m.find()) return norm;
+        m.reset();
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            long whole = Long.parseLong(m.group(1)) * 1_000_000L;
+            String f = m.group(2);
+            long frac = switch (f.length()) {
+                case 1 -> Long.parseLong(f) * 100_000L;
+                case 2 -> Long.parseLong(f) * 10_000L;
+                default -> Long.parseLong(f) * 1_000L;
+            };
+            m.appendReplacement(sb, (whole + frac) + "d");
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     private BigDecimal parseMoneyAmount(String rawNumber, String unit) {
@@ -539,10 +604,11 @@ public class VietSpecialtyRagEngine {
                 }
             }
 
-            // Kiểm tra khớp từ khóa chung như "trà", "rượu", "bánh", "kẹo", "mắm", "tỏi", "tôm"
+            // Kiểm tra khớp từ khóa chung (cả tiếng Việt và tiếng Anh như "tea", "coffee", "honey")
             if (score == 0) {
-                if (containsWord(normMsg, "tra") && normName.contains("tra")) score += 25;
-                if (containsWord(normMsg, "che") && normName.contains("tra")) score += 25;
+                if ((containsWord(normMsg, "tra") || containsWord(normMsg, "che") || containsWord(normMsg, "tea")) && normName.contains("tra")) score += 25;
+                if (containsWord(normMsg, "coffee") && normName.contains("ca phe")) score += 25;
+                if (containsWord(normMsg, "honey") && normName.contains("mat ong")) score += 25;
                 if (containsWord(normMsg, "ruou") && normName.contains("ruou")) score += 25;
                 if (containsWord(normMsg, "toi") && normName.contains("toi")) score += 25;
                 if (containsWord(normMsg, "tom") && normName.contains("tom")) score += 25;
@@ -736,51 +802,71 @@ public class VietSpecialtyRagEngine {
         boolean askOrigin = containsAnyWord(norm, "nguon goc", "xuat xu", "lang nghe", "cau chuyen", "o dau", "tinh nao");
         boolean askStock = containsAnyWord(norm, "con hang", "ton kho", "so luong con");
 
-        String provName = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
-        String regName = (p.getProvince() != null && p.getProvince().getRegion() != null)
-                ? p.getProvince().getRegion().getName() : "Đặc sản vùng miền";
-        String shopName = p.getShop() != null ? p.getShop().getName() : "Gian hàng HTX VietSpecialty";
-        String storage = (p.getStorageInstructions() != null && !p.getStorageInstructions().isBlank())
-                ? p.getStorageInstructions()
-                : "Bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp";
-        String shelfLife = (p.getShelfLife() != null && !p.getShelfLife().isBlank())
-                ? p.getShelfLife()
-                : "12 tháng kể từ ngày sản xuất";
-        String weightStr = p.getWeightGram() != null ? (p.getWeightGram() + "g (" + p.getUnit() + ")") : p.getUnit();
+        String provName = (p.getProvince() != null && p.getProvince().getName() != null && !p.getProvince().getName().isBlank())
+                ? p.getProvince().getName() : MISSING_INFO_VI;
+        String regName = (p.getProvince() != null && p.getProvince().getRegion() != null
+                && p.getProvince().getRegion().getName() != null && !p.getProvince().getRegion().getName().isBlank())
+                ? p.getProvince().getRegion().getName() : null;
+        String shopName = (p.getShop() != null && p.getShop().getName() != null && !p.getShop().getName().isBlank())
+                ? p.getShop().getName() : MISSING_INFO_VI;
+        boolean hasStorage = p.getStorageInstructions() != null && !p.getStorageInstructions().isBlank();
+        String storage = hasStorage ? p.getStorageInstructions() : MISSING_INFO_VI;
+        boolean hasShelfLife = p.getShelfLife() != null && !p.getShelfLife().isBlank();
+        String shelfLife = hasShelfLife ? p.getShelfLife() : MISSING_INFO_VI;
+        String weightStr = p.getWeightGram() != null
+                ? (p.getWeightGram() + "g" + (p.getUnit() != null && !p.getUnit().isBlank() ? " (" + p.getUnit() + ")" : ""))
+                : MISSING_INFO_VI;
+        String originDetail = (p.getOriginDetail() != null && !p.getOriginDetail().isBlank())
+                ? p.getOriginDetail() : MISSING_INFO_VI;
+        String ocopStr = p.getOcopRating() != null ? ("chuẩn OCOP **" + p.getOcopRating() + " sao**") : ("OCOP: **" + MISSING_INFO_VI + "**");
+        ShippingPolicy sh = shippingPolicy();
 
         StringBuilder sb = new StringBuilder();
         sb.append("Dạ, về món **").append(p.getName()).append("** (giá niêm yết **")
                 .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit())
-                .append("**, chuẩn OCOP **").append(p.getOcopRating() != null ? p.getOcopRating() : 4)
-                .append(" sao**) mà bạn đang quan tâm, mình xin thông tin chi tiết từ hồ sơ sản phẩm trên sàn như sau ạ:\n\n");
+                .append("**, ").append(ocopStr)
+                .append(") mà bạn đang quan tâm, mình xin thông tin chi tiết từ hồ sơ sản phẩm trên sàn như sau ạ:\n\n");
 
         if (askStorage || askShelfLife || (!askWeight && !askShop && !askOrigin && !askStock)) {
-            sb.append("● **Cách bảo quản chuẩn vị:** ").append(storage).append(". ")
-                    .append(buildExtraStorageTip(p)).append("\n");
-            sb.append("● **Hạn sử dụng:** **").append(shelfLife).append("** (cam kết lô hàng mới nhất xuất xưởng trực tiếp từ ").append(shopName).append(").\n");
+            sb.append("● **Cách bảo quản:** ").append(storage).append("\n");
+            sb.append("● **Hạn sử dụng:** **").append(shelfLife).append("**");
+            if (hasShelfLife) {
+                sb.append(" (lô hàng cung cấp bởi ").append(shopName).append(")");
+            }
+            sb.append(".\n");
         }
 
         if (askWeight || (!askStorage && !askShelfLife)) {
-            sb.append("● **Quy cách & Trọng lượng tịnh:** **").append(weightStr).append("**, đóng gói hút chân không/niêm phong kỹ lưỡng giúp giữ trọn hương vị khi vận chuyển xa.\n");
+            sb.append("● **Quy cách & Trọng lượng tịnh:** **").append(weightStr).append("**")
+                    .append(p.getWeightGram() == null && p.getUnit() != null && !p.getUnit().isBlank()
+                            ? " (đơn vị bán: " + p.getUnit() + ")" : "")
+                    .append(".\n");
         }
 
         if (askOrigin || askShop || (!askStorage && !askShelfLife)) {
-            sb.append("● **Nguồn gốc & Gian hàng phân phối:** Chính gốc từ **")
-                    .append(p.getOriginDetail() != null ? p.getOriginDetail() : ("Làng nghề " + provName))
-                    .append("** (").append(provName).append(" - ").append(regName)
-                    .append("), do gian hàng **").append(shopName).append("** trực tiếp cung ứng.\n");
+            sb.append("● **Nguồn gốc & Gian hàng phân phối:** Xuất xứ **")
+                    .append(originDetail)
+                    .append("** (Tỉnh: ").append(provName)
+                    .append(regName != null ? " - " + regName : "")
+                    .append("), do gian hàng **").append(shopName).append("** cung ứng.\n");
             if (p.getDescription() != null && !p.getDescription().isBlank()) {
                 sb.append("● **Câu chuyện đặc sản:** ").append(p.getDescription()).append("\n");
             }
         }
 
         if (askStock) {
-            sb.append("● **Tình trạng tồn kho hiện tại:** Sẵn hàng **").append(p.getStock())
-                    .append(" ").append(p.getUnit()).append("** tại kho ").append(shopName).append(" (đã bán ")
-                    .append(p.getSoldCount()).append("+ lượt, đánh giá trung bình ").append(p.getAvgRating()).append("/5⭐).\n");
+            String stockStr = p.getStock() != null ? (p.getStock() + " " + p.getUnit()) : MISSING_INFO_VI;
+            sb.append("● **Tình trạng tồn kho hiện tại:** Sẵn hàng **").append(stockStr)
+                    .append("** tại kho ").append(shopName);
+            if (p.getSoldCount() != null && p.getAvgRating() != null) {
+                sb.append(" (đã bán ").append(p.getSoldCount()).append("+ lượt, đánh giá trung bình ")
+                        .append(p.getAvgRating()).append("/5⭐)");
+            }
+            sb.append(".\n");
         }
 
-        sb.append("\n💡 Nếu bạn đặt mua món **").append(p.getName()).append("** ngay hôm nay, đơn hàng từ **500.000₫** tại gian hàng **")
+        sb.append("\n💡 Nếu bạn đặt mua món **").append(p.getName()).append("** ngay hôm nay, đơn hàng từ **")
+                .append(MoneyUtils.formatVnd(sh.freeThreshold())).append("** tại gian hàng **")
                 .append(shopName).append("** sẽ được **miễn phí vận chuyển tiêu chuẩn (0₫)**. Bạn muốn lấy mấy ")
                 .append(extractUnitNoun(p.getUnit())).append(" để mình tính nhẩm tổng chi phí và mã giảm giá tốt nhất cho bạn nhé?");
 
@@ -811,7 +897,8 @@ public class VietSpecialtyRagEngine {
         BigDecimal totalBeforeVoucher = subtotal.add(appliedStandardShipping);
 
         String unitNoun = extractUnitNoun(targetProduct.getUnit());
-        String shopName = targetProduct.getShop() != null ? targetProduct.getShop().getName() : "Gian hàng HTX";
+        String shopName = (targetProduct.getShop() != null && targetProduct.getShop().getName() != null)
+                ? targetProduct.getShop().getName() : MISSING_INFO_VI;
 
         StringBuilder sb = new StringBuilder();
         sb.append("Dạ, mình tính chi tiết chi phí khi bạn lấy **").append(quantity).append(" ").append(unitNoun)
@@ -822,7 +909,7 @@ public class VietSpecialtyRagEngine {
                 .append("   ● Số lượng: **").append(quantity).append(" ").append(unitNoun).append("**\n")
                 .append("   ● Tạm tính tiền hàng: **").append(MoneyUtils.formatVnd(subtotal)).append("**\n\n");
 
-        sb.append("2. **Phí vận chuyển (Ngưỡng Freeship 500.000₫/gian hàng):**\n");
+        sb.append("2. **Phí vận chuyển (Ngưỡng Freeship ").append(MoneyUtils.formatVnd(freeThreshold)).append("/gian hàng):**\n");
         if (isFreeStandard) {
             sb.append("   ● Vì tạm tính đơn hàng (**").append(MoneyUtils.formatVnd(subtotal))
                     .append("**) đã đạt từ ngưỡng **").append(MoneyUtils.formatVnd(freeThreshold))
@@ -868,7 +955,8 @@ public class VietSpecialtyRagEngine {
 
                 if (scopeOk && minOk) {
                     BigDecimal reqDiscount = calculateVoucherDiscount(rv, subtotal);
-                    BigDecimal finalPayable = totalBeforeVoucher.subtract(reqDiscount).max(BigDecimal.ZERO);
+                    // Khớp checkout: giảm giá chỉ trừ vào tiền hàng, không trừ vào phí vận chuyển
+                    BigDecimal finalPayable = subtotal.subtract(reqDiscount).max(BigDecimal.ZERO).add(appliedStandardShipping);
                     sb.append("\n3. **Áp dụng mã giảm giá theo yêu cầu (`").append(rv.getCode()).append("`):**\n")
                             .append("   ● Mã **`").append(rv.getCode()).append("`** (").append(rv.getName())
                             .append(" - đơn tối thiểu ").append(MoneyUtils.formatVnd(rv.getMinOrderValue()))
@@ -877,7 +965,7 @@ public class VietSpecialtyRagEngine {
                             .append(MoneyUtils.formatVnd(finalPayable)).append("**!");
                     if (bestVoucher != null && !bestVoucher.getId().equals(rv.getId())
                             && bestDiscount.compareTo(reqDiscount) > 0) {
-                        BigDecimal bestPayable = totalBeforeVoucher.subtract(bestDiscount).max(BigDecimal.ZERO);
+                        BigDecimal bestPayable = subtotal.subtract(bestDiscount).max(BigDecimal.ZERO).add(appliedStandardShipping);
                         sb.append("\n   ● *Mẹo tiết kiệm thêm:* Nếu muốn giảm nhiều hơn, mã **`")
                                 .append(bestVoucher.getCode()).append("`** cũng áp dụng được cho đơn này (giảm **")
                                 .append(MoneyUtils.formatVnd(bestDiscount)).append("**, tổng còn **")
@@ -897,7 +985,7 @@ public class VietSpecialtyRagEngine {
                                 .append(MoneyUtils.formatVnd(lacking)).append("**).\n");
                     }
                     if (bestVoucher != null) {
-                        BigDecimal bestPayable = totalBeforeVoucher.subtract(bestDiscount).max(BigDecimal.ZERO);
+                        BigDecimal bestPayable = subtotal.subtract(bestDiscount).max(BigDecimal.ZERO).add(appliedStandardShipping);
                         sb.append("   ● Thay vào đó, bạn có thể áp mã **`").append(bestVoucher.getCode()).append("`** để được giảm **")
                                 .append(MoneyUtils.formatVnd(bestDiscount)).append("** (tổng còn **")
                                 .append(MoneyUtils.formatVnd(bestPayable)).append("**).");
@@ -907,28 +995,36 @@ public class VietSpecialtyRagEngine {
                 sb.append("\n3. **Kiểm tra mã giảm giá bạn yêu cầu (`").append(requestedVoucher.rawCode()).append("`):**\n")
                         .append("   ● Mã **`").append(requestedVoucher.rawCode()).append("`** hiện không tồn tại hoặc đã hết hiệu lực trên hệ thống.\n");
                 if (bestVoucher != null) {
-                    BigDecimal bestPayable = totalBeforeVoucher.subtract(bestDiscount).max(BigDecimal.ZERO);
+                    BigDecimal bestPayable = subtotal.subtract(bestDiscount).max(BigDecimal.ZERO).add(appliedStandardShipping);
                     sb.append("   ● Thay vào đó, bạn đủ điều kiện dùng mã **`").append(bestVoucher.getCode()).append("`** để giảm ngay **")
                             .append(MoneyUtils.formatVnd(bestDiscount)).append("** (tổng còn **")
                             .append(MoneyUtils.formatVnd(bestPayable)).append("**).");
                 }
             }
         } else if (bestVoucher != null) {
-            BigDecimal finalPayable = totalBeforeVoucher.subtract(bestDiscount).max(BigDecimal.ZERO);
+            BigDecimal finalPayable = subtotal.subtract(bestDiscount).max(BigDecimal.ZERO).add(appliedStandardShipping);
             sb.append("\n3. **Gợi ý áp mã giảm giá tiết kiệm nhất:**\n")
                     .append("   ● Bạn đủ điều kiện nhập mã **`").append(bestVoucher.getCode()).append("`** (")
                     .append(bestVoucher.getName()).append(" - đơn tối thiểu ").append(MoneyUtils.formatVnd(bestVoucher.getMinOrderValue()))
                     .append(") để được giảm ngay **").append(MoneyUtils.formatVnd(bestDiscount)).append("**.\n")
                     .append("   👉 **Tổng thanh toán thực tế sau ưu đãi chỉ còn: ").append(MoneyUtils.formatVnd(finalPayable)).append("**!");
-        } else if (!activeVouchers.isEmpty()) {
-            Voucher nextVoucher = activeVouchers.stream()
-                    .min(Comparator.comparing(Voucher::getMinOrderValue))
-                    .orElse(activeVouchers.get(0));
-            sb.append("\n3. **Gợi ý săn Voucher:**\n")
-                    .append("   ● Trên sàn đang có mã **`").append(nextVoucher.getCode()).append("`** (")
-                    .append(formatVoucherBenefit(nextVoucher)).append(" cho đơn từ **")
-                    .append(MoneyUtils.formatVnd(nextVoucher.getMinOrderValue())).append("**). Nếu bạn mua thêm cho đủ mốc ")
-                    .append(MoneyUtils.formatVnd(nextVoucher.getMinOrderValue())).append(" sẽ áp dụng được ngay mã này nhé!");
+        } else {
+            // Chỉ gợi ý mốc tối thiểu từ các voucher áp dụng được cho gian hàng của sản phẩm (toàn sàn hoặc đúng shop)
+            List<Voucher> scopeEligibleVouchers = activeVouchers.stream()
+                    .filter(v -> v.getScope() == VoucherScope.PLATFORM
+                            || (v.getShop() != null && targetProduct.getShop() != null
+                            && v.getShop().getId().equals(targetProduct.getShop().getId())))
+                    .toList();
+            if (!scopeEligibleVouchers.isEmpty()) {
+                Voucher nextVoucher = scopeEligibleVouchers.stream()
+                        .min(Comparator.comparing(Voucher::getMinOrderValue))
+                        .orElse(scopeEligibleVouchers.get(0));
+                sb.append("\n3. **Gợi ý săn Voucher:**\n")
+                        .append("   ● Trên sàn đang có mã **`").append(nextVoucher.getCode()).append("`** (")
+                        .append(formatVoucherBenefit(nextVoucher)).append(" cho đơn từ **")
+                        .append(MoneyUtils.formatVnd(nextVoucher.getMinOrderValue())).append("**). Nếu bạn mua thêm cho đủ mốc ")
+                        .append(MoneyUtils.formatVnd(nextVoucher.getMinOrderValue())).append(" sẽ áp dụng được ngay mã này nhé!");
+            }
         }
 
         return sb.toString();
@@ -943,8 +1039,9 @@ public class VietSpecialtyRagEngine {
         }
         if (products.size() == 1) {
             Product p = products.get(0);
+            String ocopStr = p.getOcopRating() != null ? ("chuẩn OCOP " + p.getOcopRating() + "⭐") : ("OCOP: " + MISSING_INFO_VI);
             return "Dạ, ở lượt trước mình vừa gợi ý món **" + p.getName() + "** (**" + MoneyUtils.formatVnd(p.getPrice()) +
-                    " / " + p.getUnit() + "**, chuẩn OCOP " + p.getOcopRating() + "⭐). Bạn muốn so sánh món này với đặc sản vùng miền nào khác trên sàn ạ?";
+                    " / " + p.getUnit() + "**, " + ocopStr + "). Bạn muốn so sánh món này với đặc sản vùng miền nào khác trên sàn ạ?";
         }
 
         StringBuilder sb = new StringBuilder();
@@ -959,25 +1056,28 @@ public class VietSpecialtyRagEngine {
             if (p.getPrice().compareTo(cheapest.getPrice()) < 0) cheapest = p;
             if (p.getPrice().compareTo(mostPremium.getPrice()) > 0) mostPremium = p;
 
-            String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
-            String shop = p.getShop() != null ? p.getShop().getName() : "HTX Đặc sản";
-            String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : p.getUnit();
+            String prov = (p.getProvince() != null && p.getProvince().getName() != null) ? p.getProvince().getName() : MISSING_INFO_VI;
+            String shop = (p.getShop() != null && p.getShop().getName() != null) ? p.getShop().getName() : MISSING_INFO_VI;
+            String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : MISSING_INFO_VI;
+            String ocop = p.getOcopRating() != null ? ("OCOP " + p.getOcopRating() + " sao") : ("OCOP: " + MISSING_INFO_VI);
+            String shelfLife = (p.getShelfLife() != null && !p.getShelfLife().isBlank()) ? p.getShelfLife() : MISSING_INFO_VI;
 
             sb.append(i + 1).append(". **").append(p.getName()).append("**\n")
                     .append("   ● **Giá bán & Quy cách:** **").append(MoneyUtils.formatVnd(p.getPrice()))
                     .append(" / ").append(p.getUnit()).append("** (Trọng lượng: ").append(weight).append(")\n")
                     .append("   ● **Xuất xứ & Chứng nhận:** ").append(prov).append(" (").append(shop)
-                    .append(") — **OCOP ").append(p.getOcopRating() != null ? p.getOcopRating() : 4).append(" sao**\n")
-                    .append("   ● **Điểm nổi bật & Bảo quản:** ").append(p.getShortDescription() != null ? p.getShortDescription() : "")
-                    .append(" | HSD: ").append(p.getShelfLife() != null ? p.getShelfLife() : "12 tháng").append("\n\n");
+                    .append(") — **").append(ocop).append("**\n")
+                    .append("   ● **Điểm nổi bật & Bảo quản:** ").append(p.getShortDescription() != null && !p.getShortDescription().isBlank() ? p.getShortDescription() : MISSING_INFO_VI)
+                    .append(" | HSD: ").append(shelfLife).append("\n\n");
         }
 
         sb.append("💡 **Lời khuyên chọn nhanh từ VietSpecialty:**\n")
                 .append("● Nếu bạn ưu tiên **tiết kiệm ngân sách / thưởng thức hàng ngày**: Chọn **").append(cheapest.getName())
                 .append("** (chỉ **").append(MoneyUtils.formatVnd(cheapest.getPrice())).append("**).\n")
                 .append("● Nếu bạn cần **thức quà biếu sang trọng, đẳng cấp**: Chọn **").append(mostPremium.getName())
-                .append("** (**").append(MoneyUtils.formatVnd(mostPremium.getPrice())).append("**, đạt chuẩn OCOP ")
-                .append(mostPremium.getOcopRating() != null ? mostPremium.getOcopRating() : 5).append("⭐).");
+                .append("** (**").append(MoneyUtils.formatVnd(mostPremium.getPrice())).append("**")
+                .append(mostPremium.getOcopRating() != null ? ", đạt chuẩn OCOP " + mostPremium.getOcopRating() + "⭐" : "")
+                .append(").");
 
         return sb.toString();
     }
@@ -1036,16 +1136,21 @@ public class VietSpecialtyRagEngine {
 
         outSuggestedProducts.addAll(cheaper);
 
+        String cheaperOcop = describeVerifiedOcopRange(cheaper);
         StringBuilder sb = new StringBuilder();
         if (referenceProduct != null && budgetFilter.hasConstraint() && budgetFilter.maxPrice() != null) {
             sb.append("Dạ, nếu bạn muốn tìm phương án giá mềm hơn món **").append(referenceProduct.getName())
                     .append("** (**").append(MoneyUtils.formatVnd(refPrice))
                     .append("**) và nằm gọn trong ngân sách **dưới ").append(MoneyUtils.formatVnd(budgetFilter.maxPrice()))
-                    .append("**, thì trên sàn **VietSpecialty** đang có những đặc sản chuẩn OCOP phù hợp dưới đây ạ:\n\n");
+                    .append("**, thì trên sàn **VietSpecialty** đang có những đặc sản")
+                    .append(!cheaperOcop.isEmpty() ? " " + cheaperOcop : "")
+                    .append(" phù hợp dưới đây ạ:\n\n");
         } else if (referenceProduct != null) {
             sb.append("Dạ, nếu bạn muốn tìm phương án có mức giá mềm hơn món **").append(referenceProduct.getName())
                     .append("** (**").append(MoneyUtils.formatVnd(refPrice))
-                    .append("**), thì trên sàn **VietSpecialty** đang có những đặc sản chuẩn OCOP giá cực kỳ hợp lý dưới đây ạ:\n\n");
+                    .append("**), thì trên sàn **VietSpecialty** đang có những đặc sản")
+                    .append(!cheaperOcop.isEmpty() ? " " + cheaperOcop : "")
+                    .append(" giá hợp lý dưới đây ạ:\n\n");
         } else if (budgetFilter.hasConstraint() && budgetFilter.maxPrice() != null) {
             sb.append("Dạ, mình xin gợi ý cho bạn các món đặc sản chuẩn vị truyền thống có mức giá tiết kiệm **dưới ")
                     .append(MoneyUtils.formatVnd(budgetFilter.maxPrice())).append("** trên sàn **VietSpecialty**:\n\n");
@@ -1054,14 +1159,17 @@ public class VietSpecialtyRagEngine {
         }
 
         for (Product p : cheaper) {
-            String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
+            String prov = (p.getProvince() != null && p.getProvince().getName() != null) ? p.getProvince().getName() : MISSING_INFO_VI;
             BigDecimal saved = refPrice.subtract(p.getPrice()).max(BigDecimal.ZERO);
             sb.append("● **").append(p.getName()).append("** (").append(prov).append("): **")
                     .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("**");
             if (referenceProduct != null && saved.compareTo(BigDecimal.ZERO) > 0) {
                 sb.append(" *(tiết kiệm hơn ").append(MoneyUtils.formatVnd(saved)).append(")*");
             }
-            sb.append(" — ").append(p.getShortDescription() != null ? p.getShortDescription() : "").append("\n");
+            if (p.getShortDescription() != null && !p.getShortDescription().isBlank()) {
+                sb.append(" — ").append(p.getShortDescription());
+            }
+            sb.append("\n");
         }
 
         sb.append("\nBạn ưng ý món nào có thể bấm nút **+ Giỏ** ngay trên thẻ sản phẩm bên dưới nhé!");
@@ -1083,8 +1191,10 @@ public class VietSpecialtyRagEngine {
                 : allProducts.stream().limit(2).toList();
         outSuggestedProducts.addAll(sampleProducts);
 
+        ShippingPolicy sh = shippingPolicy();
         if (activeVouchers.isEmpty()) {
-            return "Dạ, hiện tại trên sàn VietSpecialty chưa có mã voucher nào đang mở. Tuy nhiên bạn vẫn được hưởng ưu đãi **Miễn phí vận chuyển tiêu chuẩn (0₫)** cho mọi đơn hàng từ **500.000₫** tại mỗi gian hàng HTX nhé!";
+            return "Dạ, hiện tại trên sàn VietSpecialty chưa có mã voucher nào đang mở. Tuy nhiên bạn vẫn được hưởng ưu đãi **Miễn phí vận chuyển tiêu chuẩn (0₫)** cho mọi đơn hàng từ **"
+                    + MoneyUtils.formatVnd(sh.freeThreshold()) + "** tại mỗi gian hàng HTX nhé!";
         }
 
         StringBuilder sb = new StringBuilder();
@@ -1093,7 +1203,7 @@ public class VietSpecialtyRagEngine {
         for (Voucher v : activeVouchers) {
             String scopeLabel = v.getScope() == VoucherScope.PLATFORM
                     ? "🌐 Voucher Toàn sàn VietSpecialty"
-                    : ("🏡 Voucher Gian hàng " + (v.getShop() != null ? v.getShop().getName() : "HTX"));
+                    : ("🏡 Voucher Gian hàng " + (v.getShop() != null && v.getShop().getName() != null ? v.getShop().getName() : MISSING_INFO_VI));
 
             sb.append("● Mã **`").append(v.getCode()).append("`** — **").append(v.getName()).append("**\n")
                     .append("  - **Phạm vi:** ").append(scopeLabel).append("\n")
@@ -1101,7 +1211,27 @@ public class VietSpecialtyRagEngine {
                     .append("  - **Điều kiện:** Áp dụng cho đơn hàng từ **").append(MoneyUtils.formatVnd(v.getMinOrderValue())).append("**\n\n");
         }
 
-        sb.append("💡 **Mẹo kết hợp ưu đãi tối đa:** Bạn có thể áp dụng đồng thời **1 Voucher Gian hàng HTX** (như `TANCUONG10`) + **1 Voucher Toàn sàn** (như `VIETSPECIALTY` hoặc `FREESHIP30`) ở bước Thanh toán, đồng thời đơn từ **500.000₫** được **miễn phí ship tiêu chuẩn 30.000₫**!");
+        List<String> shopExamples = activeVouchers.stream()
+                .filter(v -> v.getScope() == VoucherScope.SHOP && v.getCode() != null && !v.getCode().isBlank())
+                .map(v -> "`" + v.getCode() + "`")
+                .limit(1)
+                .toList();
+        List<String> platformExamples = activeVouchers.stream()
+                .filter(v -> v.getScope() == VoucherScope.PLATFORM && v.getCode() != null && !v.getCode().isBlank())
+                .map(v -> "`" + v.getCode() + "`")
+                .limit(2)
+                .toList();
+
+        sb.append("💡 **Mẹo kết hợp ưu đãi tối đa:** Bạn có thể áp dụng đồng thời **1 Voucher Gian hàng HTX**");
+        if (!shopExamples.isEmpty()) {
+            sb.append(" (như ").append(String.join(" hoặc ", shopExamples)).append(")");
+        }
+        sb.append(" + **1 Voucher Toàn sàn**");
+        if (!platformExamples.isEmpty()) {
+            sb.append(" (như ").append(String.join(" hoặc ", platformExamples)).append(")");
+        }
+        sb.append(" ở bước Thanh toán, đồng thời đơn từ **").append(MoneyUtils.formatVnd(sh.freeThreshold()))
+                .append("** được **miễn phí ship tiêu chuẩn ").append(MoneyUtils.formatVnd(sh.standardFee())).append("**!");
 
         return sb.toString();
     }
@@ -1136,14 +1266,17 @@ public class VietSpecialtyRagEngine {
 
         StringBuilder sb = new StringBuilder();
         sb.append("Dạ, mình xin thông tin trung thực là hiện tại trên sàn **VietSpecialty chưa mở bán món \"")
-                .append(unavailableDishName).append("\"** (do sàn chuyên về các dòng nông sản, đặc sản khô, đóng gói hút chân không đạt chuẩn OCOP bảo quản và vận chuyển toàn quốc).\n\n")
+                .append(unavailableDishName).append("\"** (do sàn chuyên về các dòng nông sản, đặc sản vùng miền đóng gói/chế biến bảo quản và vận chuyển toàn quốc).\n\n")
                 .append("Tuy nhiên, nếu bạn yêu thích hương vị tương đồng, bạn có thể tham khảo ngay các đặc sản chính gốc đang có sẵn trong kho của sàn dưới đây ạ:\n\n");
 
         for (Product p : alternatives) {
-            String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
+            String prov = (p.getProvince() != null && p.getProvince().getName() != null) ? p.getProvince().getName() : MISSING_INFO_VI;
             sb.append("● **").append(p.getName()).append("** (").append(prov).append("): **")
-                    .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit())
-                    .append("** — ").append(p.getShortDescription() != null ? p.getShortDescription() : "").append("\n");
+                    .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("**");
+            if (p.getShortDescription() != null && !p.getShortDescription().isBlank()) {
+                sb.append(" — ").append(p.getShortDescription());
+            }
+            sb.append("\n");
         }
 
         return sb.toString();
@@ -1172,19 +1305,34 @@ public class VietSpecialtyRagEngine {
         boolean isVegetablePairingQuery = containsAnyWord(norm,
                 "rau muong", "rau luoc", "thit luoc", "an voi", "an kem", "cham voi", "cham gi", "com nong", "chao");
 
-        // 1. Mở đầu cá nhân hóa theo đúng yêu cầu trong câu hỏi của khách
-        if (budgetFilter.hasConstraint() && budgetFilter.maxPrice() != null) {
-            sb.append("Dạ, với mức ngân sách **dưới ").append(MoneyUtils.formatVnd(budgetFilter.maxPrice()))
+        // 1. Mở đầu cá nhân hóa theo đúng yêu cầu trong câu hỏi của khách (chỉ nêu hạng OCOP khi mọi món gợi ý đều có số sao xác thực)
+        String verifiedOcopPhrase = describeVerifiedOcopRange(matchedProducts);
+        if (budgetFilter.hasConstraint() && (budgetFilter.maxPrice() != null || budgetFilter.minPrice() != null)) {
+            String budgetDesc;
+            if (budgetFilter.minPrice() != null && budgetFilter.maxPrice() != null) {
+                budgetDesc = "từ " + MoneyUtils.formatVnd(budgetFilter.minPrice()) + " đến " + MoneyUtils.formatVnd(budgetFilter.maxPrice());
+            } else if (budgetFilter.maxPrice() != null) {
+                budgetDesc = "dưới " + MoneyUtils.formatVnd(budgetFilter.maxPrice());
+            } else {
+                budgetDesc = "từ " + MoneyUtils.formatVnd(budgetFilter.minPrice()) + " trở lên";
+            }
+            sb.append("Dạ, với mức ngân sách **").append(budgetDesc)
                     .append("** mà bạn đưa ra, mình đã rà soát kho hàng trực tiếp trên sàn **VietSpecialty** và tuyển chọn được **")
-                    .append(matchedProducts.size()).append(" thức quà đặc sản OCOP** có mức giá hoàn toàn nằm trong ngân sách của bạn:\n\n");
+                    .append(matchedProducts.size()).append(" thức quà đặc sản")
+                    .append(!verifiedOcopPhrase.isEmpty() ? " " + verifiedOcopPhrase : "")
+                    .append("** có mức giá hoàn toàn nằm trong ngân sách của bạn:\n\n");
         } else if (isHealthQuery) {
-            sb.append("Dạ, nếu bạn đang tìm **đặc sản bồi bổ, bổ sung dưỡng chất cho sức khỏe và sức đề kháng trong bữa ăn hằng ngày**, thì trên sàn **VietSpecialty** có những dòng nông sản & thảo dược OCOP 4-5 sao giàu dưỡng chất dưới đây ạ (đây là thực phẩm, **không phải thuốc** và không thay thế tư vấn của bác sĩ):\n\n");
+            sb.append("Dạ, nếu bạn đang tìm **đặc sản bồi bổ, bổ sung dưỡng chất cho sức khỏe và sức đề kháng trong bữa ăn hằng ngày**, thì trên sàn **VietSpecialty** có những dòng nông sản & đặc sản")
+                    .append(!verifiedOcopPhrase.isEmpty() ? " " + verifiedOcopPhrase : "")
+                    .append(" dưới đây ạ (đây là thực phẩm, **không phải thuốc** và không thay thế tư vấn của bác sĩ):\n\n");
         } else if (isVegetablePairingQuery) {
-            sb.append("Dạ, **rau muống luộc, rau luộc hay thịt luộc, cơm nóng** mà kết hợp với các thức chấm lên men truyền thống hoặc tỏi đặc sản trên **VietSpecialty** thì đúng chuẩn \"hao cơm\" bậc nhất ẩm thực Việt luôn ạ! Mình gợi ý ngay cho bạn những món kết hợp tuyệt hảo nhất:\n\n");
+            sb.append("Dạ, **rau muống luộc, rau luộc hay thịt luộc, cơm nóng** mà kết hợp với các thức chấm hoặc gia vị đặc sản trên **VietSpecialty** sẽ rất đưa cơm ạ! Mình gợi ý ngay cho bạn những món phù hợp:\n\n");
         } else if (containsAnyWord(norm, "moi nham", "mon nham", "nham", "nhau", "uong bia", "lai rai")) {
             sb.append("Dạ, nhắc đến **mồi nhắm lai rai** chuẩn vị truyền thống thì các đặc sản gác bếp & lên men tự nhiên trên **VietSpecialty** là lựa chọn số 1 luôn ạ! Mình gợi ý ngay cho bạn:\n\n");
         } else if (containsAnyWord(norm, "qua", "bieu", "tang", "sep", "tet", "phu huynh")) {
-            sb.append("Dạ, để chọn **đặc sản làm quà biếu** vừa sang trọng, tinh tế vừa mang đậm câu chuyện văn hóa vùng miền Việt Nam, mình xin tư vấn cho bạn các dòng sản phẩm đạt chuẩn OCOP 4-5 sao nổi bật nhất trên sàn:\n\n");
+            sb.append("Dạ, để chọn **đặc sản làm quà biếu** vừa sang trọng, tinh tế vừa mang đậm câu chuyện văn hóa vùng miền Việt Nam, mình xin tư vấn cho bạn các dòng sản phẩm")
+                    .append(!verifiedOcopPhrase.isEmpty() ? " " + verifiedOcopPhrase : "")
+                    .append(" nổi bật trên sàn:\n\n");
         } else if (containsAnyWord(norm, "mam com", "bua com", "gia dinh")) {
             sb.append("Dạ, để **mâm cơm gia đình** thêm đậm đà hương vị quê hương, mình xin giới thiệu các đặc sản & gia vị truyền thống trứ danh đang sẵn hàng trên **VietSpecialty**:\n\n");
         } else {
@@ -1198,20 +1346,25 @@ public class VietSpecialtyRagEngine {
             Product p = matchedProducts.get(i);
             comboSum = comboSum.add(p.getPrice());
 
-            String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
-            String reg = (p.getProvince() != null && p.getProvince().getRegion() != null)
+            String prov = (p.getProvince() != null && p.getProvince().getName() != null && !p.getProvince().getName().isBlank())
+                    ? p.getProvince().getName() : MISSING_INFO_VI;
+            String reg = (p.getProvince() != null && p.getProvince().getRegion() != null && p.getProvince().getRegion().getName() != null)
                     ? p.getProvince().getRegion().getName() : "";
-            String shop = p.getShop() != null ? p.getShop().getName() : "HTX Đặc sản";
-            String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : p.getUnit();
-            String shelfLife = p.getShelfLife() != null ? p.getShelfLife() : "12 tháng";
+            String shop = (p.getShop() != null && p.getShop().getName() != null && !p.getShop().getName().isBlank())
+                    ? p.getShop().getName() : MISSING_INFO_VI;
+            String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : MISSING_INFO_VI;
+            String shelfLife = (p.getShelfLife() != null && !p.getShelfLife().isBlank()) ? p.getShelfLife() : MISSING_INFO_VI;
+            String origin = (p.getOriginDetail() != null && !p.getOriginDetail().isBlank()) ? p.getOriginDetail() : MISSING_INFO_VI;
+            String ocopLabel = p.getOcopRating() != null ? ("Chuẩn **OCOP " + p.getOcopRating() + " sao**") : ("OCOP: **" + MISSING_INFO_VI + "**");
+            String desc = (p.getShortDescription() != null && !p.getShortDescription().isBlank()) ? p.getShortDescription() : MISSING_INFO_VI;
 
             sb.append(i + 1).append(". **").append(p.getName()).append("** — Giá: **")
                     .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit()).append("**\n")
-                    .append("   ● **Xuất xứ:** ").append(p.getOriginDetail() != null ? p.getOriginDetail() : prov)
-                    .append(" (").append(prov).append(!reg.isBlank() ? " - " + reg : "").append(") | Gian hàng: **").append(shop).append("**\n")
-                    .append("   ● **Chứng nhận & Quy cách:** Chuẩn **OCOP ").append(p.getOcopRating() != null ? p.getOcopRating() : 4)
-                    .append(" sao** | Trọng lượng: ").append(weight).append(" | HSD: ").append(shelfLife).append("\n")
-                    .append("   ● **Đặc điểm:** ").append(p.getShortDescription() != null ? p.getShortDescription() : p.getName()).append("\n");
+                    .append("   ● **Xuất xứ:** ").append(origin)
+                    .append(" (Tỉnh: ").append(prov).append(!reg.isBlank() ? " - " + reg : "").append(") | Gian hàng: **").append(shop).append("**\n")
+                    .append("   ● **Chứng nhận & Quy cách:** ").append(ocopLabel)
+                    .append(" | Trọng lượng: ").append(weight).append(" | HSD: ").append(shelfLife).append("\n")
+                    .append("   ● **Đặc điểm:** ").append(desc).append("\n");
 
             if (isHealthQuery) {
                 sb.append("   ● **Đặc điểm dinh dưỡng (không phải thuốc):** ").append(buildHealthBenefitAdvice(p)).append("\n");
@@ -1298,7 +1451,8 @@ public class VietSpecialtyRagEngine {
                 } else {
                     BigDecimal lack = freeThreshold.subtract(orderAmt);
                     sb.append("👉 Với mức đơn **").append(MoneyUtils.formatVnd(orderAmt))
-                            .append("** bạn vừa hỏi, phí ship tiêu chuẩn là **30.000₫** (bạn chỉ cần mua thêm **")
+                            .append("** bạn vừa hỏi, phí ship tiêu chuẩn là **").append(MoneyUtils.formatVnd(stdFee))
+                            .append("** (bạn chỉ cần mua thêm **")
                             .append(MoneyUtils.formatVnd(lack)).append("** nữa là được Freeship 0₫).\n");
                 }
             } else if (!activeContextProducts.isEmpty()) {
@@ -1310,24 +1464,25 @@ public class VietSpecialtyRagEngine {
                 } else {
                     int qtyForFree = freeThreshold.divide(active.getPrice(), 0, RoundingMode.CEILING).intValue();
                     sb.append("Khi lấy từ **").append(qtyForFree).append(" ").append(extractUnitNoun(active.getUnit()))
-                            .append("** trở lên sẽ chạm ngưỡng **500.000₫** và được **Freeship 0₫**!\n");
+                            .append("** trở lên sẽ chạm ngưỡng **").append(MoneyUtils.formatVnd(freeThreshold))
+                            .append("** và được **Freeship 0₫**!\n");
                 }
             }
 
-            // Gợi ý mã FREESHIP30 thực tế từ DB nếu có
+            // Chỉ giới thiệu trung tính voucher toàn sàn đang mở (checkout không có loại voucher phí ship riêng)
             activeVouchers.stream()
-                    .filter(v -> v.getCode().toUpperCase().contains("SHIP") || v.getScope() == VoucherScope.PLATFORM)
+                    .filter(v -> v.getScope() == VoucherScope.PLATFORM)
                     .findFirst()
-                    .ifPresent(v -> sb.append("● **Ưu đãi phí ship hiện có:** Bạn có thể nhập mã **`")
-                            .append(v.getCode()).append("`** để được ").append(formatVoucherBenefit(v))
-                            .append(" cho đơn từ **").append(MoneyUtils.formatVnd(v.getMinOrderValue())).append("**.\n"));
+                    .ifPresent(v -> sb.append("● **Mã giảm giá toàn sàn hiện có:** Bạn có thể nhập mã **`")
+                            .append(v.getCode()).append("`** (").append(formatVoucherBenefit(v))
+                            .append(" cho đơn từ **").append(MoneyUtils.formatVnd(v.getMinOrderValue())).append("**).\n"));
             sb.append("\n");
         }
 
         if (askReturn) {
-            sb.append("🛡️ **Cam kết Đổi trả & Hoàn tiền 100% trong 48 giờ:**\n")
-                    .append("● Quý khách được **đổi mới hoặc yêu cầu hoàn tiền 100% miễn phí trong vòng 48 giờ** kể từ khi nhận hàng nếu đặc sản bị bể vỡ, hư hỏng do vận chuyển, ẩm mốc hoặc không đúng cam kết chứng nhận OCOP.\n")
-                    .append("● **Thao tác cực nhanh:** Bạn chỉ cần vào mục **\"Đơn hàng của tôi\"** -> bấm nút **\"Yêu cầu hoàn tiền\"** ngay trên đơn hàng đã giao, Ban quản trị sàn sẽ phê duyệt hoàn tiền trực tiếp cho bạn.\n\n");
+            sb.append("🛡️ **Chính sách Kiểm hàng & Yêu cầu Hoàn tiền (48 giờ):**\n")
+                    .append("● Sàn ưu tiên tiếp nhận yêu cầu hoàn tiền trong vòng **48 giờ** kể từ khi nhận hàng nếu đặc sản bị bể vỡ, hư hỏng do vận chuyển, ẩm mốc hoặc không đúng mô tả trên trang sản phẩm (mọi yêu cầu đều do Ban quản trị sàn xét duyệt thủ công; hệ thống hiện chưa có luồng tự động gửi bù/đổi sản phẩm mới).\n")
+                    .append("● **Điều kiện & thao tác thực tế:** Áp dụng **1 lần** cho mỗi đơn ở trạng thái **Đã thanh toán** và **Đã giao hàng** (hoặc **Đã hủy** sau khi thanh toán). Bạn mở **\"Đơn mua của tôi\"** (trang **\"Đơn hàng của tôi\"**) -> bấm **\"Chi tiết đơn hàng\"** -> bấm **\"Yêu cầu hoàn tiền\"** -> nhập lý do (5–500 ký tự) -> bấm **\"Xác nhận gửi yêu cầu\"**.\n\n");
         }
 
         if (askPayment) {
@@ -1345,31 +1500,63 @@ public class VietSpecialtyRagEngine {
      * - Nếu chưa đăng nhập hoặc không phải chủ đơn hàng: Che một phần số điện thoại (0912***678) và ẩn địa chỉ chi tiết.
      */
     public String buildPrivacyAwareOrderResponse(Order o, User currentUser, List<OrderItem> items) {
+        return buildPrivacyAwareOrderResponse(o, currentUser, items, false);
+    }
+
+    public String buildPrivacyAwareOrderResponse(Order o, User currentUser, List<OrderItem> items, boolean english) {
         boolean isOwnerOrAdmin = currentUser != null && (
                 (o.getUser() != null && o.getUser().getId().equals(currentUser.getId()))
                 || currentUser.getRole() == Role.ADMIN
         );
 
+        String missing = english ? MISSING_INFO_EN : MISSING_INFO_VI;
         String carrier = (o.getCarrierName() != null && !o.getCarrierName().isBlank())
-                ? o.getCarrierName() : "Đơn vị vận chuyển liên kết VietSpecialty";
+                ? o.getCarrierName() : missing;
         String tracking = (o.getTrackingCode() != null && !o.getTrackingCode().isBlank())
-                ? " (Mã vận đơn: **" + o.getTrackingCode() + "**)" : "";
-        String shopName = o.getShop() != null ? o.getShop().getName() : "Gian hàng đặc sản";
-        String paymentLabel = "PAID".equals(o.getPaymentStatus().name())
-                ? "Đã thanh toán"
-                : ("REFUND_PENDING".equals(o.getPaymentStatus().name())
-                        ? "Đang chờ duyệt hoàn tiền"
-                        : ("REFUNDED".equals(o.getPaymentStatus().name()) ? "Đã hoàn tiền" : "Thanh toán khi nhận hàng (COD)"));
+                ? (english ? " (Tracking code: **" + o.getTrackingCode() + "**)" : " (Mã vận đơn: **" + o.getTrackingCode() + "**)")
+                : "";
+        String shopName = (o.getShop() != null && o.getShop().getName() != null && !o.getShop().getName().isBlank())
+                ? o.getShop().getName() : missing;
+        String paymentLabel = formatPaymentStatus(o, english);
 
         String displayPhone = isOwnerOrAdmin
                 ? o.getReceiverPhone()
                 : maskPhoneNumber(o.getReceiverPhone());
+        String displayReceiver = isOwnerOrAdmin
+                ? o.getReceiverName()
+                : maskPersonName(o.getReceiverName());
 
         StringBuilder sb = new StringBuilder();
+        if (english) {
+            sb.append("Here are the details for order **#").append(o.getCode()).append("**:\n\n")
+                    .append("● **Order status:** **").append(formatOrderStatus(o.getStatus(), true)).append("**\n")
+                    .append("● **Shop:** ").append(shopName).append("\n")
+                    .append("● **Recipient:** ").append(displayReceiver).append(" (Phone: **").append(displayPhone).append("**)\n")
+                    .append("● **Shipping:** ").append(carrier).append(tracking).append("\n")
+                    .append("● **Total amount:** **").append(MoneyUtils.formatVnd(o.getTotalAmount()))
+                    .append("** (").append(paymentLabel).append(")\n");
+
+            if (isOwnerOrAdmin) {
+                sb.append("● **Shipping address:** ").append(o.getShippingAddress()).append("\n");
+                if (items != null && !items.isEmpty()) {
+                    sb.append("\n📦 **Items in your order:**\n");
+                    for (OrderItem item : items) {
+                        sb.append("  - **").append(item.getProductName()).append("**: ")
+                                .append(item.getQuantity()).append(" x ").append(MoneyUtils.formatVnd(item.getUnitPrice()))
+                                .append(" = **").append(MoneyUtils.formatVnd(item.getLineTotal())).append("**\n");
+                    }
+                }
+            } else {
+                sb.append("\n🔒 *Privacy note:* To protect customer privacy, the recipient's phone number is partially masked (`")
+                        .append(displayPhone).append("`). Please sign in with the account that placed the order to view the full item list and shipping address.");
+            }
+            return sb.toString();
+        }
+
         sb.append("Dạ, VietSpecialty đã tra cứu thấy thông tin thực tế của đơn hàng **#").append(o.getCode()).append("**:\n\n")
-                .append("● **Trạng thái đơn hàng:** **").append(o.getStatus().getDescription()).append("**\n")
+                .append("● **Trạng thái đơn hàng:** **").append(formatOrderStatus(o.getStatus(), false)).append("**\n")
                 .append("● **Gian hàng HTX gửi:** ").append(shopName).append("\n")
-                .append("● **Người nhận:** ").append(isOwnerOrAdmin ? o.getReceiverName() : maskPersonName(o.getReceiverName())).append(" (SĐT: **").append(displayPhone).append("**)\n")
+                .append("● **Người nhận:** ").append(displayReceiver).append(" (SĐT: **").append(displayPhone).append("**)\n")
                 .append("● **Vận chuyển:** ").append(carrier).append(tracking).append("\n")
                 .append("● **Tổng thanh toán:** **").append(MoneyUtils.formatVnd(o.getTotalAmount()))
                 .append("** (").append(paymentLabel).append(")\n");
@@ -1390,6 +1577,43 @@ public class VietSpecialtyRagEngine {
         }
 
         return sb.toString();
+    }
+
+    public String formatOrderStatus(OrderStatus status, boolean english) {
+        if (status == null) {
+            return english ? MISSING_INFO_EN : MISSING_INFO_VI;
+        }
+        if (!english) {
+            return status.getDescription();
+        }
+        return switch (status) {
+            case PENDING_PAYMENT -> "Pending payment";
+            case PENDING_CONFIRM -> "Pending confirmation";
+            case PREPARING -> "Preparing";
+            case SHIPPING -> "Shipping";
+            case DELIVERED -> "Delivered";
+            case CANCELLED -> "Cancelled";
+        };
+    }
+
+    private String formatPaymentStatus(Order o, boolean english) {
+        OrderPaymentStatus paymentStatus = o.getPaymentStatus();
+        PaymentMethod method = o.getPaymentMethod();
+        String methodLabel = method == PaymentMethod.VNPAY ? "VNPay" : "COD";
+        if (english) {
+            if (paymentStatus == OrderPaymentStatus.PAID) return "Paid (" + methodLabel + ")";
+            if (paymentStatus == OrderPaymentStatus.REFUND_PENDING) return "Refund pending";
+            if (paymentStatus == OrderPaymentStatus.REFUNDED) return "Refunded";
+            return method == PaymentMethod.VNPAY
+                    ? "Unpaid (VNPay)"
+                    : "Unpaid — Cash on delivery (COD)";
+        }
+        if (paymentStatus == OrderPaymentStatus.PAID) return "Đã thanh toán (" + methodLabel + ")";
+        if (paymentStatus == OrderPaymentStatus.REFUND_PENDING) return "Đang chờ duyệt hoàn tiền";
+        if (paymentStatus == OrderPaymentStatus.REFUNDED) return "Đã hoàn tiền";
+        return method == PaymentMethod.VNPAY
+                ? "Chưa thanh toán (VNPay)"
+                : "Chưa thanh toán — Thanh toán khi nhận hàng (COD)";
     }
 
     /** Che tên người nhận cho người không phải chủ đơn: giữ chữ cái đầu mỗi từ ("Nguyễn Văn A" -> "N*** V*** A***"). */
@@ -1495,7 +1719,18 @@ public class VietSpecialtyRagEngine {
                 .append("QUY TẮC HÀNG RÀO KHUÔN KHỔ (DOMAIN GUARDRAILS) BẮT BUỘC:\n")
                 .append("1. KHÓA PHẠM VI CHỦ ĐỀ: Chỉ tư vấn về đặc sản vùng miền, ẩm thực, quà biếu OCOP, đơn hàng, mã giảm giá và chính sách của sàn VietSpecialty. ")
                 .append("Tuyệt đối KHÔNG viết code lập trình (Python, Java, JS...), KHÔNG giải toán/vật lý, KHÔNG dự báo thời tiết hay phân tích giá Bitcoin/chứng khoán. Nếu khách hỏi ngoài phạm vi, hãy từ chối duyên dáng, hóm hỉnh và dẫn dắt về các món đặc sản thực tế bên dưới.\n")
-                .append("2. KHÓA DỮ LIỆU THỰC TẾ 100% (ZERO-HALLUCINATION): Mọi tên sản phẩm, giá tiền, trọng lượng, hạn sử dụng, cách bảo quản, tên gian hàng HTX, mã voucher phải lấy CHÍNH XÁC từ ngữ cảnh Database bên dưới. Không tự bịa sản phẩm hay mã giảm giá không có trong danh sách.\n")
+                .append("2. KHÓA DỮ LIỆU THỰC TẾ & PLACEHOLDER NGUYÊN TỬ BẮT BUỘC (ZERO-HALLUCINATION):\n")
+                .append("   - KHÔNG BAO GIỜ viết trực tiếp số tiền (giá sản phẩm, tổng tiền, phí ship, mức giảm, ngưỡng tối thiểu), mã voucher hay phần trăm giảm giá ra câu trả lời.\n")
+                .append("   - BẮT BUỘC dùng đúng các placeholder tự mô tả {{...}} bên dưới (hệ thống tự dựng tên, giá, tổng, phí ship từng shop và điều kiện voucher chính xác từ DB):\n")
+                .append("     * Giới thiệu sản phẩm (kèm tên, giá, đơn vị): {{P<id>}}\n")
+                .append("     * Tính tổng đơn (kèm số lượng, tiền hàng, ship từng shop, tổng): {{TOTAL:P<id>x<sl>+...}} hoặc kèm voucher {{TOTAL:P<id>x<sl>|V:<CODE>}}\n")
+                .append("     * Phần còn thiếu để miễn phí ship: {{FREESHIP_GAP:P<id>x<sl>}}\n")
+                .append("     * Giới thiệu voucher (kèm mã, ưu đãi, đơn tối thiểu): {{V:<CODE>}}\n")
+                .append("     * Chính sách phí ship toàn sàn: {{SHIP}}\n")
+                .append("   - Ngoại lệ duy nhất: bạn có thể nhắc lại đúng mức ngân sách mà khách vừa nêu (ví dụ 'với ngân sách dưới 400k'), không gán làm giá hay tổng.\n")
+                .append("   - Ví dụ đúng (VI): \"Với ngân sách dưới 400k, mình gợi ý {{P12}}. Nếu lấy 2 hộp: {{TOTAL:P12x2|V:SAVE10}} ({{FREESHIP_GAP:P12x2}}). Chính sách giao hàng: {{SHIP}}.\"\n")
+                .append("   - Ví dụ đúng (EN): \"I recommend {{P12}}. Active voucher: {{V:SAVE10}}. Delivery policy: {{SHIP}}.\"\n")
+                .append("   - Nếu trường dữ liệu nào ghi 'chưa có thông tin' (trọng lượng, sao OCOP, hạn sử dụng, cách bảo quản, xuất xứ...), PHẢI nói rõ là 'chưa có thông tin' (hoặc 'no information available' khi trả lời tiếng Anh), tuyệt đối không tự đoán hay suy diễn giá trị mặc định.\n")
                 .append("3. TRÍ NHỚ ĐA LƯỢT: Nếu khách hỏi 'món này', 'hộp này', '2 hộp này' mà không nhắc lại tên, hãy dùng [SẢN PHẨM ĐANG XEM Ở LƯỢT TRƯỚC] để trả lời chính xác cách bảo quản, hạn dùng và tính tổng tiền.\n")
                 .append("4. KHÔNG KHẲNG ĐỊNH Y TẾ: Tuyệt đối không nói sản phẩm chữa, điều trị, phòng bệnh hay thay thế thuốc (ví dụ ổn định huyết áp, giảm mỡ máu, hạ đường huyết). ")
                 .append("Với người có bệnh nền (tiểu đường, huyết áp, mỡ máu...), nêu rõ đây là thực phẩm chứ không phải thuốc và khuyên hỏi bác sĩ/chuyên gia dinh dưỡng; tránh gợi ý món nhiều đường cho người tiểu đường.\n")
@@ -1523,117 +1758,101 @@ public class VietSpecialtyRagEngine {
         if (!activeVouchers.isEmpty()) {
             sb.append("[MÃ GIẢM GIÁ (VOUCHERS) ĐANG HOẠT ĐỘNG TRONG DATABASE]:\n");
             for (Voucher v : activeVouchers) {
-                sb.append("- Mã code: ").append(v.getCode())
+                String code = v.getCode().trim().toUpperCase(Locale.ROOT);
+                sb.append("- Placeholder: {{V:").append(code).append("}}")
                         .append(" | Tên: ").append(v.getName())
                         .append(" | Ưu đãi: ").append(formatVoucherBenefit(v))
                         .append(" | Đơn tối thiểu: ").append(MoneyUtils.formatVnd(v.getMinOrderValue()))
-                        .append(" | Phạm vi: ").append(v.getScope() == VoucherScope.PLATFORM ? "Toàn sàn" : ("Shop " + (v.getShop() != null ? v.getShop().getName() : "")))
+                        .append(" | Phạm vi: ").append(v.getScope() == VoucherScope.PLATFORM ? "Toàn sàn" : ("Shop " + (v.getShop() != null ? v.getShop().getName() : MISSING_INFO_VI)))
                         .append("\n");
             }
             sb.append("\n");
         }
 
-        sb.append("[CHÍNH SÁCH VẬN CHUYỂN & ĐỔI TRẢ VIETSPECIALTY]:\n")
-                .append("- Phí ship tiêu chuẩn: 30.000₫/kiện. Giao Hỏa tốc: 50.000₫/kiện.\n")
-                .append("- MIỄN PHÍ VẬN CHUYỂN tiêu chuẩn (0₫) cho đơn hàng từ 500.000₫ tại mỗi gian hàng.\n")
-                .append("- Đổi trả & hoàn tiền 100% miễn phí trong vòng 48 giờ nếu hư hỏng hoặc không đúng mô tả OCOP.\n")
+        ShippingPolicy sh = shippingPolicy();
+        sb.append("[CHÍNH SÁCH VẬN CHUYỂN & ĐỔI TRẢ VIETSPECIALTY (dùng placeholder {{SHIP}} khi nêu phí ship)]:\n")
+                .append("- Phí ship tiêu chuẩn: ").append(MoneyUtils.formatVnd(sh.standardFee()))
+                .append("/kiện. Giao Hỏa tốc: ").append(MoneyUtils.formatVnd(sh.expressFee())).append("/kiện.\n")
+                .append("- MIỄN PHÍ VẬN CHUYỂN tiêu chuẩn cho đơn hàng từ ")
+                .append(MoneyUtils.formatVnd(sh.freeThreshold())).append(" tại mỗi gian hàng.\n")
+                .append("- Hoàn tiền: ưu tiên tiếp nhận yêu cầu trong vòng 48 giờ sau khi nhận hàng nếu sản phẩm hư hỏng, bể vỡ, ẩm mốc hoặc không đúng mô tả; áp dụng 1 lần cho đơn Đã thanh toán và Đã giao hàng (hoặc Đã hủy) tại Đơn hàng của tôi -> Chi tiết đơn hàng -> Yêu cầu hoàn tiền (lý do 5-500 ký tự) để Ban quản trị xét duyệt. Hủy đơn trực tiếp chỉ áp dụng khi đơn còn Chờ thanh toán hoặc Chờ xác nhận.\n")
                 .append("- Thanh toán: COD hoặc VNPay (ATM/QR Pay, tự động tách đơn đa gian hàng).\n");
 
         return sb.toString();
     }
 
-    private String formatProductFullGroundTruth(Product p) {
-        String prov = p.getProvince() != null ? p.getProvince().getName() : "Việt Nam";
-        String reg = (p.getProvince() != null && p.getProvince().getRegion() != null) ? p.getProvince().getRegion().getName() : "";
-        String shop = p.getShop() != null ? p.getShop().getName() : "HTX Đặc sản";
+    public String formatProductFullGroundTruth(Product p) {
+        String idTag = p.getId() != null ? ("P" + p.getId()) : "P?";
+        String prov = (p.getProvince() != null && p.getProvince().getName() != null && !p.getProvince().getName().isBlank())
+                ? p.getProvince().getName() : MISSING_INFO_VI;
+        String reg = (p.getProvince() != null && p.getProvince().getRegion() != null
+                && p.getProvince().getRegion().getName() != null && !p.getProvince().getRegion().getName().isBlank())
+                ? p.getProvince().getRegion().getName() : MISSING_INFO_VI;
+        String shop = (p.getShop() != null && p.getShop().getName() != null && !p.getShop().getName().isBlank())
+                ? p.getShop().getName() : MISSING_INFO_VI;
+        String unit = (p.getUnit() != null && !p.getUnit().isBlank()) ? p.getUnit() : MISSING_INFO_VI;
+        String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : MISSING_INFO_VI;
+        String ocop = p.getOcopRating() != null ? (p.getOcopRating() + " sao") : MISSING_INFO_VI;
+        String origin = (p.getOriginDetail() != null && !p.getOriginDetail().isBlank()) ? p.getOriginDetail() : MISSING_INFO_VI;
+        String shelfLife = (p.getShelfLife() != null && !p.getShelfLife().isBlank()) ? p.getShelfLife() : MISSING_INFO_VI;
+        String storage = (p.getStorageInstructions() != null && !p.getStorageInstructions().isBlank()) ? p.getStorageInstructions() : MISSING_INFO_VI;
+        String stock = p.getStock() != null ? String.valueOf(p.getStock()) : MISSING_INFO_VI;
+        String desc = (p.getShortDescription() != null && !p.getShortDescription().isBlank()) ? p.getShortDescription() : MISSING_INFO_VI;
+
         return String.format(
-                "- Tên: %s | Giá: %s | Đơn vị: %s | Trọng lượng: %sg | OCOP: %s sao | Tỉnh: %s (%s) | Gian hàng: %s | Xuất xứ: %s | Hạn sử dụng: %s | Cách bảo quản: %s | Tồn kho: %d | Mô tả: %s",
+                "- ID: %s (dùng {{%s}}) | Tên: %s | Giá tham khảo: %s | Đơn vị: %s | Trọng lượng: %s | OCOP: %s | Tỉnh: %s (%s) | Gian hàng: %s | Xuất xứ: %s | Hạn sử dụng: %s | Cách bảo quản: %s | Tồn kho: %s | Mô tả: %s",
+                idTag,
+                idTag,
                 p.getName(),
                 MoneyUtils.formatVnd(p.getPrice()),
-                p.getUnit(),
-                p.getWeightGram() != null ? p.getWeightGram() : 500,
-                p.getOcopRating() != null ? p.getOcopRating() : 4,
+                unit,
+                weight,
+                ocop,
                 prov,
                 reg,
                 shop,
-                p.getOriginDetail() != null ? p.getOriginDetail() : ("Làng nghề " + prov),
-                p.getShelfLife() != null ? p.getShelfLife() : "12 tháng kể từ ngày sản xuất",
-                p.getStorageInstructions() != null ? p.getStorageInstructions() : "Bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp",
-                p.getStock() != null ? p.getStock() : 0,
-                p.getShortDescription() != null ? p.getShortDescription() : ""
+                origin,
+                shelfLife,
+                storage,
+                stock,
+                desc
         );
     }
 
-    private String buildExtraStorageTip(Product p) {
-        String normName = VietnameseTextUtils.normalizeSearchText(p.getName());
-        if (normName.contains("tra")) {
-            return "Sau khi mở túi trà, bạn nên buộc kín miệng túi hoặc cho vào hũ sành/thủy tinh kín khí để giữ trọn hương cốm non và tránh hút ẩm";
+    private String describeVerifiedOcopRange(List<Product> products) {
+        if (products == null || products.isEmpty()) return "";
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (Product p : products) {
+            if (p.getOcopRating() == null) {
+                return "";
+            }
+            min = Math.min(min, p.getOcopRating());
+            max = Math.max(max, p.getOcopRating());
         }
-        if (normName.contains("thit trau") || normName.contains("lap xuong") || normName.contains("ca sac") || normName.contains("tom kho")) {
-            return "Sau khi cắt túi hút chân không, bạn nên bảo quản trong ngăn mát hoặc ngăn đông tủ lạnh; trước khi thưởng thức có thể hấp nóng hoặc quay lò vi sóng 1-2 phút cho mềm thơm";
-        }
-        if (normName.contains("mat ong") || normName.contains("ruou")) {
-            return "Đậy kín nắp chai sau mỗi lần sử dụng và để ở nhiệt độ phòng thoáng mát, không cần bỏ vào ngăn đá tủ lạnh";
-        }
-        if (normName.contains("tom chua") || normName.contains("nem chua") || normName.contains("mam")) {
-            return "Khi đã đạt độ chín lên men vừa ăn, bạn nên cất vào ngăn mát tủ lạnh để giữ độ giòn ngon lâu hơn";
-        }
-        return "Sau khi mở bao bì, bạn nên đậy kín để giữ trọn độ thơm ngon nguyên bản của đặc sản";
+        return min == max ? ("đạt chuẩn OCOP " + min + " sao") : ("đạt chuẩn OCOP " + min + "-" + max + " sao");
     }
 
     private String buildHealthBenefitAdvice(Product p) {
-        String normName = VietnameseTextUtils.normalizeSearchText(p.getName());
-        if (normName.contains("yen sao")) {
-            return "Yến sào là thực phẩm bồi bổ giàu đạm và axit amin, thường dùng như món tẩm bổ trong chế độ ăn hằng ngày.";
+        // Chỉ dựa trên dữ liệu đã lưu trong DB hoặc mô tả trung tính, không bịa xuất xứ/OCOP theo tên sản phẩm
+        if (p.getShortDescription() != null && !p.getShortDescription().isBlank()) {
+            return p.getShortDescription().trim() + " (thực phẩm dùng bổ sung bữa ăn hằng ngày, không phải thuốc).";
         }
-        if (normName.contains("toi den")) {
-            return "Tỏi đen là tỏi lên men tự nhiên, vị ngọt dịu, ít hăng, dùng như thực phẩm bổ sung trong khẩu phần ăn.";
-        }
-        if (normName.contains("mat ong")) {
-            return "Mật ong hoa bạc hà vùng cao nguyên đá, thường được pha cùng nước ấm. Lưu ý đây là thực phẩm có đường.";
-        }
-        if (normName.contains("tra cung dinh")) {
-            return "Trà thảo mộc theo công thức cung đình Huế (táo tàu, kỷ tử, hoa cúc, cam thảo, tim sen...), hương vị dịu nhẹ, thích hợp dùng buổi tối.";
-        }
-        if (normName.contains("mac ca")) {
-            return "Hạt mắc ca chứa chất béo không bão hòa và chất xơ, là món ăn vặt hạt bổ dưỡng. Nên dùng điều độ vì hạt có năng lượng cao.";
-        }
-        if (normName.contains("toi mo coi")) {
-            return "Tỏi cô đơn một nhánh trồng trên cát san hô đảo Lý Sơn, mùi thơm nồng đặc trưng, dùng làm gia vị và thực phẩm bổ sung.";
-        }
-        return "Nông sản chế biến theo quy trình OCOP, phù hợp bổ sung đa dạng khẩu phần ăn cho gia đình.";
+        return "Thực phẩm đặc sản dùng bổ sung đa dạng khẩu phần ăn cho gia đình (không phải thuốc).";
     }
 
     private String buildCulinaryPairingAdvice(Product p) {
-        String normName = VietnameseTextUtils.normalizeSearchText(p.getName());
-        if (normName.contains("tom chua")) {
-            return "Tôm chua Huế lên men cùng riềng, tỏi, ớt và thính nếp có vị chua thanh, cay dịu, ngọt hậu; dùng để **chấm trực tiếp rau muống luộc**, rau lang luộc hoặc cuốn cùng thịt ba chỉ luộc, bún tươi thì ngon hết sảy!";
+        if (p.getShortDescription() != null && !p.getShortDescription().isBlank()) {
+            return p.getShortDescription().trim() + " — thích hợp dùng chấm hoặc ăn kèm rau luộc, thịt luộc và cơm nóng.";
         }
-        if (normName.contains("nuoc mam")) {
-            return "Nước mắm nhĩ cá cơm than Nam Ô ủ chượp truyền thống 12 tháng, chỉ cần **dằm thêm vài lát ớt tươi và tép tỏi đập dập để chấm rau muống luộc** hoặc rưới cơm nóng là dậy mùi thơm lừng cả gian bếp.";
-        }
-        if (normName.contains("mam ca linh")) {
-            return "Mắm cá linh Châu Đốc chuẩn vị miền Tây có thể chưng thịt ba chỉ chấm rau muống luộc, rau sống hoặc nấu lẩu mắm đều đậm đà khó quên.";
-        }
-        if (normName.contains("toi mo coi")) {
-            return "Tỏi cô đơn Lý Sơn thơm nồng mà không hăng gắt, dùng để **phi thơm làm món rau muống xào tỏi** xanh mướt giòn sần sật hoặc giã pha nước mắm tỏi ớt chấm rau luộc cực kỳ đưa cơm.";
-        }
-        return "Kết hợp tuyệt vời trong mâm cơm gia đình Việt, dùng ăn kèm rau luộc, cơm nóng giúp bữa ăn thêm tròn vị.";
+        return "Thích hợp dùng chấm hoặc ăn kèm rau luộc, thịt luộc và cơm nóng trong mâm cơm gia đình.";
     }
 
     private BigDecimal calculateVoucherDiscount(Voucher v, BigDecimal subtotal) {
-        if (v.getDiscountType() == DiscountType.FIXED) {
-            return v.getDiscountValue();
-        }
-        BigDecimal disc = subtotal.multiply(v.getDiscountValue())
-                .divide(BigDecimal.valueOf(100), 0, RoundingMode.FLOOR);
-        if (v.getMaxDiscount() != null && disc.compareTo(v.getMaxDiscount()) > 0) {
-            return v.getMaxDiscount();
-        }
-        return disc;
+        return VoucherServiceImpl.computeDiscount(v, subtotal);
     }
 
-    private String formatVoucherBenefit(Voucher v) {
+    public String formatVoucherBenefit(Voucher v) {
         if (v.getDiscountType() == DiscountType.FIXED) {
             return "Giảm trực tiếp " + MoneyUtils.formatVnd(v.getDiscountValue());
         }

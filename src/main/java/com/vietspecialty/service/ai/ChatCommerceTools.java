@@ -24,6 +24,17 @@ public class ChatCommerceTools {
 
     public record QuoteLine(Product product, int quantity, String phrase) {}
 
+    public record ShopQuoteGroup(Long shopId, String shopName, List<QuoteLine> lines,
+                                 BigDecimal subtotal, BigDecimal standardShipping) {}
+
+    public record QuoteCalculation(List<ShopQuoteGroup> shopGroups,
+                                   BigDecimal goodsSubtotal,
+                                   BigDecimal shippingTotal,
+                                   BigDecimal grandTotal,
+                                   BigDecimal freeThreshold,
+                                   BigDecimal standardFee,
+                                   BigDecimal expressFee) {}
+
     public record ParsedQuote(List<QuoteLine> lines, List<String> unmatched) {
         public int segments() {
             return lines.size() + unmatched.size();
@@ -117,31 +128,52 @@ public class ChatCommerceTools {
         return v != null ? v : BigDecimal.valueOf(fallback);
     }
 
-    /** Báo giá bằng code: tiền hàng từng món, phí ship tách theo từng shop (miễn phí khi shop đủ ngưỡng), tổng cộng. */
-    public String formatQuote(ParsedQuote q) {
+    /** Tính tiền hàng và phí ship tiêu chuẩn tách theo từng gian hàng từ danh sách (sản phẩm, số lượng). */
+    public QuoteCalculation calculateQuote(List<QuoteLine> lines) {
         AppProperties.Shipping sh = appProperties.getShipping();
         BigDecimal freeThreshold = cfg(sh != null ? sh.getFreeStandardThreshold() : null, 500000L);
         BigDecimal standardFee = cfg(sh != null ? sh.getStandardFee() : null, 30000L);
         BigDecimal expressFee = cfg(sh != null ? sh.getExpressFee() : null, 50000L);
 
-        StringBuilder sb = new StringBuilder("Dạ, mình tính giúp bạn từng món nhé:\n\n");
         Map<Long, List<QuoteLine>> byShop = new LinkedHashMap<>();
-        for (QuoteLine l : q.lines()) {
-            Long shopId = l.product().getShop() != null ? l.product().getShop().getId() : -1L;
+        for (QuoteLine l : lines) {
+            Long shopId = l.product().getShop() != null && l.product().getShop().getId() != null
+                    ? l.product().getShop().getId() : -1L;
             byShop.computeIfAbsent(shopId, k -> new ArrayList<>()).add(l);
         }
 
+        List<ShopQuoteGroup> groups = new ArrayList<>();
         BigDecimal goods = BigDecimal.ZERO;
         BigDecimal shipping = BigDecimal.ZERO;
-        int shopIndex = 0;
-        for (List<QuoteLine> group : byShop.values()) {
-            shopIndex++;
-            String shopName = group.get(0).product().getShop() != null ? group.get(0).product().getShop().getName() : "Gian hàng HTX";
-            sb.append("🏡 **Gian hàng ").append(shopName).append("**\n");
+        for (Map.Entry<Long, List<QuoteLine>> entry : byShop.entrySet()) {
+            List<QuoteLine> groupLines = entry.getValue();
+            String shopName = (groupLines.get(0).product().getShop() != null
+                    && groupLines.get(0).product().getShop().getName() != null)
+                    ? groupLines.get(0).product().getShop().getName()
+                    : VietSpecialtyRagEngine.MISSING_INFO_VI;
             BigDecimal shopSubtotal = BigDecimal.ZERO;
-            for (QuoteLine l : group) {
+            for (QuoteLine l : groupLines) {
+                shopSubtotal = shopSubtotal.add(l.product().getPrice().multiply(BigDecimal.valueOf(l.quantity())));
+            }
+            BigDecimal ship = shopSubtotal.compareTo(freeThreshold) >= 0 ? BigDecimal.ZERO : standardFee;
+            groups.add(new ShopQuoteGroup(entry.getKey(), shopName, groupLines, shopSubtotal, ship));
+            goods = goods.add(shopSubtotal);
+            shipping = shipping.add(ship);
+        }
+
+        return new QuoteCalculation(groups, goods, shipping, goods.add(shipping), freeThreshold, standardFee, expressFee);
+    }
+
+    /** Báo giá bằng code: tiền hàng từng món, phí ship tách theo từng shop (miễn phí khi shop đủ ngưỡng), tổng cộng. */
+    public String formatQuote(ParsedQuote q) {
+        QuoteCalculation calc = calculateQuote(q.lines());
+
+        StringBuilder sb = new StringBuilder("Dạ, mình tính giúp bạn từng món nhé:\n\n");
+        int shopCount = calc.shopGroups().size();
+        for (ShopQuoteGroup group : calc.shopGroups()) {
+            sb.append("🏡 **Gian hàng ").append(group.shopName()).append("**\n");
+            for (QuoteLine l : group.lines()) {
                 BigDecimal line = l.product().getPrice().multiply(BigDecimal.valueOf(l.quantity()));
-                shopSubtotal = shopSubtotal.add(line);
                 sb.append("● ").append(l.quantity()).append(" × **").append(l.product().getName()).append("** (")
                         .append(MoneyUtils.formatVnd(l.product().getPrice())).append(") = **").append(MoneyUtils.formatVnd(line)).append("**");
                 if (l.product().getStock() != null && l.quantity() > l.product().getStock()) {
@@ -149,19 +181,18 @@ public class ChatCommerceTools {
                 }
                 sb.append("\n");
             }
-            BigDecimal ship = shopSubtotal.compareTo(freeThreshold) >= 0 ? BigDecimal.ZERO : standardFee;
-            sb.append("  Tiền hàng shop: **").append(MoneyUtils.formatVnd(shopSubtotal)).append("** · Phí ship tiêu chuẩn: **")
-                    .append(ship.signum() == 0 ? "miễn phí (đạt " + MoneyUtils.formatVnd(freeThreshold) + ")" : MoneyUtils.formatVnd(ship))
+            sb.append("  Tiền hàng shop: **").append(MoneyUtils.formatVnd(group.subtotal())).append("** · Phí ship tiêu chuẩn: **")
+                    .append(group.standardShipping().signum() == 0
+                            ? "miễn phí (đạt " + MoneyUtils.formatVnd(calc.freeThreshold()) + ")"
+                            : MoneyUtils.formatVnd(group.standardShipping()))
                     .append("**\n\n");
-            goods = goods.add(shopSubtotal);
-            shipping = shipping.add(ship);
         }
 
-        sb.append("🧾 **Tổng tiền hàng:** ").append(MoneyUtils.formatVnd(goods)).append("\n")
-                .append("🚚 **Tổng phí ship tiêu chuẩn:** ").append(MoneyUtils.formatVnd(shipping)).append(" (tính riêng cho từng gian hàng")
-                .append(shopIndex > 1 ? ", đơn có " + shopIndex + " shop nên sẽ tách thành " + shopIndex + " đơn" : "").append(")\n")
-                .append("💰 **Tạm tính cần thanh toán: ").append(MoneyUtils.formatVnd(goods.add(shipping))).append("**\n\n")
-                .append("Giao hỏa tốc thay phí ship tiêu chuẩn là ").append(MoneyUtils.formatVnd(expressFee)).append("/kiện (mỗi shop một kiện). ")
+        sb.append("🧾 **Tổng tiền hàng:** ").append(MoneyUtils.formatVnd(calc.goodsSubtotal())).append("\n")
+                .append("🚚 **Tổng phí ship tiêu chuẩn:** ").append(MoneyUtils.formatVnd(calc.shippingTotal())).append(" (tính riêng cho từng gian hàng")
+                .append(shopCount > 1 ? ", đơn có " + shopCount + " shop nên sẽ tách thành " + shopCount + " đơn" : "").append(")\n")
+                .append("💰 **Tạm tính cần thanh toán: ").append(MoneyUtils.formatVnd(calc.grandTotal())).append("**\n\n")
+                .append("Giao hỏa tốc thay phí ship tiêu chuẩn là ").append(MoneyUtils.formatVnd(calc.expressFee())).append("/kiện (mỗi shop một kiện). ")
                 .append("Mã giảm giá chưa được trừ trong con số này.");
         if (!q.unmatched().isEmpty()) {
             sb.append("\n\n⚠️ Mình chưa tìm thấy món nào khớp với: ")

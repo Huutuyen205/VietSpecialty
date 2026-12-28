@@ -7,6 +7,7 @@ import com.vietspecialty.domain.enums.ShopStatus;
 import com.vietspecialty.domain.enums.UserStatus;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.security.CustomUserDetails;
+import com.vietspecialty.service.ProductService;
 import com.vietspecialty.service.StorageService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -32,6 +33,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -69,6 +71,9 @@ class SellerProductWebTest {
 
     @Autowired
     private StorageService storageService;
+
+    @Autowired
+    private ProductService productService;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -551,5 +556,130 @@ class SellerProductWebTest {
                 .andExpect(status().isForbidden())
                 .andExpect(view().name("error/403"))
                 .andExpect(model().attribute("errorCode", "SHOP_004"));
+    }
+
+    @Test
+    @DisplayName("Gian hàng không được tự gắn/sửa sao OCOP: tạo mới luôn lưu null, cập nhật luôn giữ nguyên giá trị cũ dù cố gửi ocopRating; form chỉ hiển thị chỉ đọc")
+    void testSellerCannotSelfAssignOrModifyOcopRatingOnCreateOrUpdate() throws Exception {
+        User seller = createUser("prod_ocop_s", Role.SELLER);
+        Shop shop = createApprovedShop(seller, "prodocop");
+        Integer provinceId = provinceRepository.findAll().get(0).getId();
+        Integer categoryId = categoryRepository.findByIsActiveTrueOrderBySortOrderAsc().get(0).getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        CustomUserDetails sellerDetails = new CustomUserDetails(seller);
+
+        // 1. Form tạo mới không có thẻ chọn ocopRating, hiển thị văn bản chỉ đọc xác nhận bởi quản trị viên
+        mockMvc.perform(get("/seller/products/create").with(user(sellerDetails)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("name=\"ocopRating\""))))
+                .andExpect(content().string(containsString("Chưa có hạng sao OCOP")))
+                .andExpect(content().string(containsString("quản trị viên")));
+
+        // 2. POST tạo mới dù cố tình gửi ocopRating=5 -> CSDL vẫn lưu null
+        MockMultipartFile pngFile = new MockMultipartFile("images", "ocop-create.png", "image/png", VALID_PNG_BYTES);
+        String createdName = "Đặc Sản Kiểm Thử OCOP " + UUID.randomUUID().toString().substring(0, 6);
+        mockMvc.perform(multipart("/seller/products/create")
+                        .file(pngFile)
+                        .with(user(sellerDetails))
+                        .with(csrf())
+                        .param("name", createdName)
+                        .param("shortDescription", "Mô tả ngắn")
+                        .param("description", "Mô tả chi tiết sản phẩm kiểm thử OCOP")
+                        .param("price", "180000")
+                        .param("stock", "25")
+                        .param("unit", "Hộp 500g")
+                        .param("weightGram", "500")
+                        .param("originDetail", "Thái Nguyên")
+                        .param("ocopRating", "5")
+                        .param("provinceId", String.valueOf(provinceId))
+                        .param("categoryId", String.valueOf(categoryId)))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/seller/products"));
+        entityManager.flush();
+        entityManager.clear();
+
+        Product created = productRepository.findByShopIdAndStatusNot(
+                        shop.getId(), ProductStatus.DELETED, org.springframework.data.domain.PageRequest.of(0, 10))
+                .getContent().stream()
+                .filter(p -> createdName.equals(p.getName()))
+                .findFirst().orElseThrow();
+        uploadedImageUrls.add(created.getImages().get(0).getImageUrl());
+        assertNull(created.getOcopRating(), "Tạo sản phẩm từ kênh người bán không được lưu ocopRating từ request");
+
+        // 3. POST cập nhật trên sản phẩm đang có ocopRating = null, cố gửi ocopRating=4 -> vẫn giữ nguyên null
+        mockMvc.perform(multipart("/seller/products/" + created.getId() + "/edit")
+                        .with(user(sellerDetails))
+                        .with(csrf())
+                        .param("name", createdName + " Đã Sửa")
+                        .param("shortDescription", "Mô tả ngắn sửa")
+                        .param("description", "Mô tả chi tiết đã sửa")
+                        .param("price", "190000")
+                        .param("stock", "30")
+                        .param("unit", "Hộp 500g")
+                        .param("weightGram", "500")
+                        .param("originDetail", "Thái Nguyên")
+                        .param("ocopRating", "4")
+                        .param("provinceId", String.valueOf(provinceId))
+                        .param("categoryId", String.valueOf(categoryId)))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/seller/products"));
+        entityManager.flush();
+        entityManager.clear();
+        assertNull(productRepository.findById(created.getId()).orElseThrow().getOcopRating(),
+                "Cập nhật sản phẩm chưa có OCOP không được tự nâng lên 4 sao");
+
+        // 4. Giả lập quản trị viên/seed đã xác nhận 5 sao trong CSDL -> form edit hiển thị '5★ OCOP' chỉ đọc, và POST edit gửi ocopRating=3 hoặc rỗng vẫn giữ nguyên 5 sao
+        Product withAdminOcop = productRepository.findById(created.getId()).orElseThrow();
+        withAdminOcop.setOcopRating(5);
+        productRepository.saveAndFlush(withAdminOcop);
+        entityManager.clear();
+
+        mockMvc.perform(get("/seller/products/" + created.getId() + "/edit").with(user(sellerDetails)))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("name=\"ocopRating\""))))
+                .andExpect(content().string(containsString("5★ OCOP")))
+                .andExpect(content().string(containsString("quản trị viên")));
+
+        for (String postedOcop : List.of("3", "", "99")) {
+            mockMvc.perform(multipart("/seller/products/" + created.getId() + "/edit")
+                            .with(user(sellerDetails))
+                            .with(csrf())
+                            .param("name", createdName + " Giữ 5 Sao")
+                            .param("shortDescription", "Mô tả ngắn")
+                            .param("description", "Mô tả chi tiết")
+                            .param("price", "200000")
+                            .param("stock", "20")
+                            .param("unit", "Hộp 500g")
+                            .param("weightGram", "500")
+                            .param("originDetail", "Thái Nguyên")
+                            .param("ocopRating", postedOcop)
+                            .param("provinceId", String.valueOf(provinceId))
+                            .param("categoryId", String.valueOf(categoryId)))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(redirectedUrl("/seller/products"));
+            entityManager.flush();
+            entityManager.clear();
+            assertEquals(5, productRepository.findById(created.getId()).orElseThrow().getOcopRating(),
+                    "Cập nhật sản phẩm đã có 5 sao phải giữ nguyên 5 sao khi gửi ocopRating=" + postedOcop);
+        }
+
+        // 5. Gọi trực tiếp tầng service (createProduct / updateProduct) cũng bị chặn gán/sửa ocopRating
+        MockMultipartFile svcPng = new MockMultipartFile("images", "svc.png", "image/png", VALID_PNG_BYTES);
+        var svcCreated = productService.createProduct(shop.getId(), new com.vietspecialty.dto.request.ProductCreateRequest(
+                "Trà Kiểm Thử Tầng Service", "Ngắn", "Chi tiết tầng service",
+                new BigDecimal("150000"), 10, "Gói", 200, "Thái Nguyên", "12 tháng", "Khô ráo",
+                5, provinceId, categoryId
+        ), List.of(svcPng));
+        uploadedImageUrls.add(svcCreated.images().get(0).imageUrl());
+        assertNull(svcCreated.ocopRating(), "Service createProduct phải bỏ qua ocopRating trong DTO");
+
+        var svcUpdated = productService.updateProduct(shop.getId(), created.getId(), new com.vietspecialty.dto.request.ProductUpdateRequest(
+                createdName + " Qua Service", "Ngắn", "Chi tiết",
+                new BigDecimal("210000"), 15, "Hộp 500g", 500, "Thái Nguyên", "12 tháng", "Khô ráo",
+                3, provinceId, categoryId
+        ), List.of());
+        assertEquals(5, svcUpdated.ocopRating(), "Service updateProduct phải giữ nguyên ocopRating hiện có trong CSDL");
     }
 }

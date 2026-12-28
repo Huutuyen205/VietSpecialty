@@ -29,12 +29,16 @@ public class AppProperties {
     private Ai ai = new Ai();
     private PasswordReset passwordReset = new PasswordReset();
 
-    /** Quên mật khẩu: hạn token, giới hạn số lần yêu cầu, cờ ghi link ra log (CHỈ để phát triển khi chưa có SMTP). */
+    /** Quên mật khẩu: hạn token & mã 6 số, giới hạn số lần thử/yêu cầu, tên người gửi và cờ ghi log phát triển. */
     @Getter
     @Setter
     public static class PasswordReset {
         private int tokenTtlMinutes = 30;
+        private int codeTtlMinutes = 10;
+        private int codeMaxAttempts = 5;
         private int maxRequestsPerHour = 3;
+        private int maxCodeAttemptsPerIpPerHour = 20;
+        private String fromName = "VietSpecialty";
         private boolean logLinks = false;
     }
 
@@ -109,7 +113,7 @@ public class AppProperties {
         @Setter
         public static class Gemini {
             private String apiKey = "";
-            private String model = "gemini-1.5-flash";
+            private String model = "gemini-3.8-flash";
             private int timeoutSeconds = 20;
         }
 

@@ -209,18 +209,50 @@ class BuyerOrdersAndAccountWebTest {
                 .andExpect(redirectedUrl("/account/addresses"))
                 .andExpect(flash().attributeExists("successMessage"));
 
-        // Invalid phone -> 200 account/addresses
+        // Invalid phone -> 200 account/addresses, modal tự mở lại, giữ nguyên dữ liệu đã gõ và hiển thị thông báo lỗi ngay cạnh ô SĐT
+        for (String badPhone : List.of("0123", "0912", "123abc")) {
+            MvcResult badPhoneRes = mockMvc.perform(post("/account/addresses")
+                            .with(user(ownerDetails))
+                            .with(csrf())
+                            .param("receiverName", "Nguyễn Văn Giữ Lại")
+                            .param("receiverPhone", badPhone)
+                            .param("provinceId", String.valueOf(provinceId))
+                            .param("ward", "Phường Đồng Tâm")
+                            .param("streetAddress", "25 Giải Phóng"))
+                    .andExpect(status().isOk())
+                    .andExpect(view().name("account/addresses"))
+                    .andExpect(model().attribute("openAddModal", true))
+                    .andExpect(model().attributeHasFieldErrors("addressRequest", "receiverPhone"))
+                    .andReturn();
+            String unescaped = org.springframework.web.util.HtmlUtils.htmlUnescape(
+                    badPhoneRes.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+            assertTrue(unescaped.contains("x-data=\"{ showAddModal: true }\""), "Modal phải tự mở lại");
+            assertTrue(unescaped.contains("value=\"Nguyễn Văn Giữ Lại\""));
+            assertTrue(unescaped.contains("value=\"" + badPhone + "\""));
+            assertTrue(unescaped.contains("value=\"" + provinceId + "\" selected=\"selected\""));
+            assertTrue(unescaped.contains("value=\"Phường Đồng Tâm\""));
+            assertTrue(unescaped.contains("value=\"25 Giải Phóng\""));
+            assertTrue(unescaped.contains("Số điện thoại không đúng định dạng Việt Nam"));
+        }
+
+        // Bỏ trống tất cả các trường bắt buộc -> hộp thoại tự mở lại và hiển thị thông báo lỗi cạnh từng trường
         mockMvc.perform(post("/account/addresses")
                         .with(user(ownerDetails))
                         .with(csrf())
-                        .param("receiverName", "Nguyễn Văn Lỗi")
-                        .param("receiverPhone", "0123")
-                        .param("provinceId", String.valueOf(provinceId))
-                        .param("ward", "Phường 1")
-                        .param("streetAddress", "10 Đường ABC"))
+                        .param("receiverName", "")
+                        .param("receiverPhone", "")
+                        .param("ward", "")
+                        .param("streetAddress", ""))
                 .andExpect(status().isOk())
                 .andExpect(view().name("account/addresses"))
-                .andExpect(model().attributeHasFieldErrors("addressRequest", "receiverPhone"));
+                .andExpect(model().attribute("openAddModal", true))
+                .andExpect(model().attributeHasFieldErrors("addressRequest",
+                        "receiverName", "receiverPhone", "provinceId", "ward", "streetAddress"))
+                .andExpect(content().string(containsString("x-data=\"{ showAddModal: true }\"")))
+                .andExpect(content().string(containsString("Tên người nhận không được để trống")))
+                .andExpect(content().string(containsString("Vui lòng chọn Tỉnh/Thành phố")))
+                .andExpect(content().string(containsString("Phường/Xã không được để trống")))
+                .andExpect(content().string(containsString("Địa chỉ chi tiết (số nhà, tên đường...) không được để trống")));
 
         // Add 9 more addresses (total 10)
         for (int i = 2; i <= 10; i++) {

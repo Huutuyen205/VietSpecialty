@@ -313,28 +313,40 @@ public class OrderServiceImpl implements OrderService {
             BigDecimal shopShip = calculateShopShippingFee(shippingMethod, shopGoodsTotal, baseShippingFee, freeThreshold);
             shippingTotal = shippingTotal.add(shopShip);
 
-            // Kiểm tra voucher của shop (chỉ validate 1 lần và cache lại cho Bước 5)
+            // Kiểm tra voucher của shop (chỉ validate 1 lần và cache lại cho Bước 5; thông báo lỗi nêu rõ tên mã)
             if (req.shopVoucherCodes() != null && req.shopVoucherCodes().containsKey(entry.getKey())) {
                 String code = req.shopVoucherCodes().get(entry.getKey());
-                Voucher sv = voucherService.validateAndGetVoucher(code, entry.getKey(), shopGoodsTotal, userId);
-                if (sv != null) {
-                    BigDecimal disc = voucherService.calculateDiscount(sv, shopGoodsTotal);
-                    shopDiscountTotal = shopDiscountTotal.add(disc);
-                    voucherService.useVoucher(sv.getId());
-                    validatedShopVouchers.put(entry.getKey(), sv);
-                    shopDiscounts.put(entry.getKey(), disc);
+                if (code != null && !code.isBlank()) {
+                    String trimmedCode = code.trim();
+                    try {
+                        Voucher sv = voucherService.validateAndGetVoucher(trimmedCode, entry.getKey(), shopGoodsTotal, userId);
+                        if (sv != null) {
+                            BigDecimal disc = voucherService.calculateDiscount(sv, shopGoodsTotal);
+                            shopDiscountTotal = shopDiscountTotal.add(disc);
+                            voucherService.useVoucher(sv.getId());
+                            validatedShopVouchers.put(entry.getKey(), sv);
+                            shopDiscounts.put(entry.getKey(), disc);
+                        }
+                    } catch (BusinessException vex) {
+                        throw withNamedVoucherCode(vex, trimmedCode);
+                    }
                 }
             }
         }
 
-        // Kiểm tra voucher sàn
+        // Kiểm tra voucher sàn (thông báo lỗi nêu rõ tên mã)
         BigDecimal platformDiscountTotal = BigDecimal.ZERO;
         Voucher systemVoucher = null;
         if (req.systemVoucherCode() != null && !req.systemVoucherCode().isBlank()) {
-            systemVoucher = voucherService.validateAndGetVoucher(req.systemVoucherCode(), null, itemsSubtotal, userId);
-            if (systemVoucher != null) {
-                platformDiscountTotal = voucherService.calculateDiscount(systemVoucher, itemsSubtotal);
-                voucherService.useVoucher(systemVoucher.getId());
+            String trimmedSys = req.systemVoucherCode().trim();
+            try {
+                systemVoucher = voucherService.validateAndGetVoucher(trimmedSys, null, itemsSubtotal, userId);
+                if (systemVoucher != null) {
+                    platformDiscountTotal = voucherService.calculateDiscount(systemVoucher, itemsSubtotal);
+                    voucherService.useVoucher(systemVoucher.getId());
+                }
+            } catch (BusinessException vex) {
+                throw withNamedVoucherCode(vex, trimmedSys);
             }
         }
 
@@ -1109,6 +1121,18 @@ public class OrderServiceImpl implements OrderService {
 
         BigDecimal fee = wrapType.getFee() != null ? wrapType.getFee() : BigDecimal.ZERO;
         return new ResolvedGiftOption(true, occasion, wrapType, fee, normalizedRecipient, normalizedMessage);
+    }
+
+    private static BusinessException withNamedVoucherCode(BusinessException ex, String rawCode) {
+        if (rawCode == null || rawCode.isBlank()) {
+            return ex;
+        }
+        String upper = rawCode.trim().toUpperCase(Locale.ROOT);
+        String msg = ex.getMessage() != null ? ex.getMessage() : ex.getErrorCode().getDefaultMessage();
+        if (msg.toUpperCase(Locale.ROOT).contains(upper)) {
+            return ex;
+        }
+        return new BusinessException(ex.getErrorCode(), "Mã \"" + upper + "\": " + msg);
     }
 
     private record ResolvedGiftOption(

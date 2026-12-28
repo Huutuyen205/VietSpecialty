@@ -8,6 +8,7 @@ public record ChatRequest(
         @Size(max = 500, message = "Tin nhắn tối đa 500 ký tự")
         String message,
 
+        @Size(max = 36, message = "Khóa hội thoại tối đa 36 ký tự")
         String chatKey
 ) {}
 

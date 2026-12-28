@@ -539,11 +539,14 @@
                                 <!-- Wishlist Button -->
                                 <button type="button"
                                         :data-wishlist-id="p.id"
+                                        :data-wishlisted="(window.isProductWishlisted && window.isProductWishlisted(p.id)) ? 'true' : 'false'"
+                                        :aria-pressed="(window.isProductWishlisted && window.isProductWishlisted(p.id)) ? 'true' : 'false'"
                                         @click="window.toggleWishlistItem && window.toggleWishlistItem(p.id, $el)"
-                                        class="wishlist-btn absolute bottom-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-surface/90 backdrop-blur-sm text-ink-muted hover:text-danger hover:bg-surface flex items-center justify-center shadow-sm border border-line/60 transition active:scale-90"
+                                        class="wishlist-btn absolute bottom-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-surface/90 backdrop-blur-sm hover:text-danger hover:bg-surface flex items-center justify-center shadow-sm border border-line/60 transition active:scale-90"
+                                        :class="(window.isProductWishlisted && window.isProductWishlisted(p.id)) ? 'text-danger border-danger/40 is-wishlisted' : 'text-ink-muted'"
                                         title="Yêu thích đặc sản"
                                         aria-label="Yêu thích đặc sản">
-                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+                                    <svg :class="(window.isProductWishlisted && window.isProductWishlisted(p.id)) ? 'w-4 h-4 fill-current' : 'w-4 h-4'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
                                 </button>
 
                                 <!-- Out of Stock Overlay -->

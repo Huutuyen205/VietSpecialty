@@ -124,8 +124,8 @@
                 <ul class="space-y-2.5 text-ink-muted">
                     <li><a th:href="@{/products}" class="hover:text-primary-600 transition">Tìm kiếm đặc sản</a></li>
                     <li><a th:href="@{/orders}" class="hover:text-primary-600 transition">Tra cứu vận đơn đơn hàng</a></li>
-                    <li><a th:href="@{/}" class="hover:text-primary-600 transition">Chính sách kiểm hàng & Đổi trả</a></li>
-                    <li><a th:href="@{/}" class="hover:text-primary-600 transition">Quy chuẩn đóng gói đặc sản</a></li>
+                    <li><a th:href="@{/policies/return-and-inspection}" class="hover:text-primary-600 transition">Chính sách kiểm hàng &amp; Đổi trả</a></li>
+                    <li><a th:href="@{/policies/packaging-standards}" class="hover:text-primary-600 transition">Quy chuẩn đóng gói đặc sản</a></li>
                     <li>
                         <a sec:authorize="hasRole('SELLER')" th:href="@{/seller/dashboard}" class="hover:text-primary-600 transition font-medium text-primary-700">Kênh Người Bán (Seller Center)</a>
                         <a sec:authorize="hasRole('ADMIN')" th:href="@{/admin/shops}" class="hover:text-primary-600 transition font-medium text-primary-700">Quản Lý Gian Hàng HTX</a>
@@ -157,14 +157,18 @@
                         <i data-lucide="shield-alert" class="w-4 h-4"></i>
                         <span>Bảo trợ chất lượng</span>
                     </div>
-                    <p class="text-[10px] text-ink-muted mt-1">Đổi mới hoặc hoàn tiền 100% nếu sản phẩm không đúng nguồn gốc công bố.</p>
+                    <p class="text-[10px] text-ink-muted mt-1">Hỗ trợ gửi yêu cầu hoàn tiền trên hệ thống và xét duyệt bởi Ban quản trị khi đơn hàng hư hỏng hoặc sai mô tả.</p>
                 </div>
             </div>
         </div>
 
         <!-- Chân Trang Cuối Cùng (Bản Quyền Đồ Án) -->
         <div class="pt-6 flex flex-col sm:flex-row items-center justify-between text-[11px] text-ink-muted gap-2">
-            <p>© 2026 <strong>VietSpecialty</strong> — Sàn Thương Mại Điện Tử Đặc Sản Vùng Miền Tích Hợp Chatbot AI.</p>
+            <p>
+                <span>© 2026 <strong>VietSpecialty</strong> — Sàn Thương Mại Điện Tử Đặc Sản Vùng Miền Tích Hợp Chatbot AI.</span>
+                <span class="mx-1.5 text-line">•</span>
+                <a th:href="@{/images/products/nguon-anh.html}" class="hover:text-primary-600 underline underline-offset-2 transition">Nguồn ảnh sản phẩm</a>
+            </p>
             <p>Đồ án tốt nghiệp CNTT: <strong>Nguyễn Hữu Tuyên</strong> (MSSV: 2310900105 — K23CNT1 — Trường ĐH Nguyễn Trãi)</p>
         </div>
     </div>

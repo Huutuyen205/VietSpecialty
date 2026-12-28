@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -717,5 +719,118 @@ class CheckoutVoucherShippingTest {
                 }
             }
         }
+    }
+
+    @Test
+    @DisplayName("Voucher shop sai báo lỗi ngay cạnh hộp shop đó, không mang tiếp mã sai; khi đặt hàng lỗi vì voucher thì báo tên mã và giữ nguyên các mã đúng, địa chỉ, thanh toán, quà biếu, ghi chú")
+    void testShopVoucherImmediateErrorNotCarriedFurtherAndPlaceOrderPreservesValidDraft() throws Exception {
+        List<Shop> approvedShops = shopRepository.findAll().stream()
+                .filter(s -> s.getStatus() == ShopStatus.APPROVED)
+                .toList();
+        Shop shopA = approvedShops.get(0);
+        Shop shopB = approvedShops.get(1);
+        User admin = userRepository.findByEmailIgnoreCase("admin@vietspecialty.vn").orElseThrow();
+        User buyer = createBuyerWithAddress("sv_err");
+        Province secondProvince = provinceRepository.findAll().get(1);
+        Address secondAddress = addressRepository.save(Address.builder()
+                .user(buyer).receiverName("Người Nhận Địa Chỉ 2").receiverPhone("0987654321")
+                .province(secondProvince).ward("Phường Đa Kao").streetAddress("99 Nguyễn Đình Chiểu")
+                .isDefault(false).build());
+        CustomUserDetails buyerDetails = new CustomUserDetails(buyer);
+
+        Product prodA = createShopProduct(shopA, "err_a", BigDecimal.valueOf(300_000), 20);
+        Product prodB = createShopProduct(shopB, "err_b", BigDecimal.valueOf(250_000), 20);
+        cartService.addToCart(buyer.getId(), new CartItemRequest(prodA.getId(), 1));
+        cartService.addToCart(buyer.getId(), new CartItemRequest(prodB.getId(), 1));
+
+        String uid = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        Voucher validShopAVoucher = voucherRepository.save(Voucher.builder()
+                .code("SH_VALID_" + uid).name("Valid Shop A").scope(VoucherScope.SHOP).shop(shopA)
+                .discountType(DiscountType.FIXED).discountValue(BigDecimal.valueOf(30_000))
+                .minOrderValue(BigDecimal.valueOf(100_000)).usageLimit(10)
+                .startAt(LocalDateTime.now().minusDays(1)).endAt(LocalDateTime.now().plusDays(5))
+                .isActive(true).createdBy(admin).build());
+        Voucher validSysVoucher = voucherRepository.save(Voucher.builder()
+                .code("SYS_VALID_" + uid).name("Valid Platform").scope(VoucherScope.PLATFORM)
+                .discountType(DiscountType.FIXED).discountValue(BigDecimal.valueOf(20_000))
+                .minOrderValue(BigDecimal.valueOf(200_000)).usageLimit(10)
+                .startAt(LocalDateTime.now().minusDays(1)).endAt(LocalDateTime.now().plusDays(5))
+                .isActive(true).createdBy(admin).build());
+        entityManager.flush();
+
+        // 1. Bấm "Áp dụng" mã sai cho shopB trong khi shopA và mã sàn đều đúng:
+        //    - Lỗi hiện ngay cạnh hộp shopB (data-shop-voucher-error="<shopB.id>") kèm tên mã sai
+        //    - Mã sai KHÔNG nằm trong selectedShopVouchers và KHÔNG được điền lại vào value của ô input shopB
+        //    - Mã đúng của shopA và mã sàn vẫn giữ nguyên và được trừ tiền
+        String wrongShopBCode = "SAI_MA_SHOPB_" + uid;
+        var applyRes = mockMvc.perform(get("/checkout")
+                        .with(user(buyerDetails))
+                        .param("shippingMethod", "EXPRESS")
+                        .param("systemVoucherCode", validSysVoucher.getCode())
+                        .param("shopVoucher_" + shopA.getId(), validShopAVoucher.getCode())
+                        .param("shopVoucher_" + shopB.getId(), wrongShopBCode))
+                .andExpect(status().isOk())
+                .andExpect(view().name("web/checkout"))
+                .andExpect(content().string(containsString("data-shop-voucher-error=\"" + shopB.getId() + "\"")))
+                .andExpect(content().string(containsString(wrongShopBCode)))
+                .andExpect(content().string(containsString("value=\"" + validShopAVoucher.getCode() + "\"")))
+                .andExpect(content().string(containsString("value=\"" + validSysVoucher.getCode() + "\"")))
+                .andExpect(content().string(not(containsString("value=\"" + wrongShopBCode + "\""))))
+                .andReturn();
+
+        @SuppressWarnings("unchecked")
+        Map<Long, String> selectedShopVouchers = (Map<Long, String>) applyRes.getModelAndView().getModel().get("selectedShopVouchers");
+        assertEquals(Map.of(shopA.getId(), validShopAVoucher.getCode()), selectedShopVouchers,
+                "Không được mang mã voucher shop sai sang selectedShopVouchers");
+        CheckoutPreviewResponse preview = (CheckoutPreviewResponse) applyRes.getModelAndView().getModel().get("preview");
+        assertEquals(0, BigDecimal.valueOf(30_000).compareTo(preview.totalShopDiscount()));
+        assertEquals(0, BigDecimal.valueOf(20_000).compareTo(preview.systemDiscount()));
+
+        // 2. Đặt hàng thất bại do voucher shopB không hợp lệ tại thời điểm đặt hàng:
+        //    - Thông báo lỗi phải nêu đích danh mã sai
+        //    - Sau khi chuyển hướng về /checkout: mã đúng của shopA + mã sàn, địa chỉ 2, COD, EXPRESS, gói quà & ghi chú đều còn nguyên, còn mã sai bị loại bỏ
+        String failAtOrderCode = "HET_HAN_B_" + uid;
+        var failedPost = mockMvc.perform(post("/checkout/place-order")
+                        .with(user(buyerDetails))
+                        .with(csrf())
+                        .param("addressId", String.valueOf(secondAddress.getId()))
+                        .param("paymentMethod", "COD")
+                        .param("shippingMethod", "EXPRESS")
+                        .param("systemVoucherCode", validSysVoucher.getCode())
+                        .param("shopVoucherCodes[" + shopA.getId() + "]", validShopAVoucher.getCode())
+                        .param("shopVoucherCodes[" + shopB.getId() + "]", failAtOrderCode)
+                        .param("checkoutToken", preview.checkoutToken())
+                        .param("note", "Giao buổi sáng trước 10h")
+                        .param("shopGifts[" + shopA.getId() + "].isGift", "true")
+                        .param("shopGifts[" + shopA.getId() + "].giftOccasion", "PARTNER")
+                        .param("shopGifts[" + shopA.getId() + "].giftWrapType", "BAMBOO_PREMIUM")
+                        .param("shopGifts[" + shopA.getId() + "].giftRecipientName", "Anh Minh Đối Tác")
+                        .param("shopGifts[" + shopA.getId() + "].giftMessage", "Chúc hợp tác thành công"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/checkout"))
+                .andExpect(flash().attribute("errorMessage", containsString(failAtOrderCode)))
+                .andReturn();
+
+        var afterRedirect = mockMvc.perform(get("/checkout")
+                        .with(user(buyerDetails))
+                        .flashAttrs(failedPost.getFlashMap()))
+                .andExpect(status().isOk())
+                .andExpect(view().name("web/checkout"))
+                .andExpect(content().string(containsString(failAtOrderCode)))
+                .andExpect(content().string(containsString("value=\"" + validShopAVoucher.getCode() + "\"")))
+                .andExpect(content().string(containsString("value=\"" + validSysVoucher.getCode() + "\"")))
+                .andExpect(content().string(not(containsString("value=\"" + failAtOrderCode + "\""))))
+                .andExpect(content().string(containsString("value=\"Giao buổi sáng trước 10h\"")))
+                .andExpect(content().string(containsString("Anh Minh Đối Tác")))
+                .andExpect(content().string(containsString("Chúc hợp tác thành công")))
+                .andReturn();
+
+        Map<String, Object> redirectedModel = afterRedirect.getModelAndView().getModel();
+        assertEquals(secondAddress.getId(), redirectedModel.get("selectedAddressId"), "Địa chỉ đã chọn phải được giữ nguyên");
+        assertEquals("COD", redirectedModel.get("selectedPaymentMethod"), "Phương thức thanh toán phải được giữ nguyên");
+        assertEquals("EXPRESS", redirectedModel.get("selectedShippingMethod"), "Phương thức vận chuyển phải được giữ nguyên");
+        assertEquals(validSysVoucher.getCode(), redirectedModel.get("selectedSystemVoucher"), "Mã sàn hợp lệ phải được giữ nguyên");
+        assertEquals(Map.of(shopA.getId(), validShopAVoucher.getCode()), redirectedModel.get("selectedShopVouchers"),
+                "Mã shop hợp lệ phải được giữ nguyên, mã sai bị loại bỏ");
     }
 }

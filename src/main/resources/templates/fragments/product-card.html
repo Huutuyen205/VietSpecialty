@@ -34,12 +34,15 @@
 
         <!-- Nút Yêu thích Wishlist (Bottom Right trên ảnh) -->
         <button type="button"
+                th:with="inWishlist=${wishlistIds != null and wishlistIds.contains(p.id)}"
                 th:data-wishlist-id="${p.id}"
+                th:attr="data-wishlisted=${inWishlist}, aria-pressed=${inWishlist}"
                 th:onclick="'window.toggleWishlistItem && window.toggleWishlistItem(' + ${p.id} + ', this)'"
-                class="wishlist-btn absolute bottom-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-surface/90 backdrop-blur-sm text-ink-muted hover:text-danger hover:bg-surface flex items-center justify-center shadow-sm border border-line/60 transition active:scale-90"
+                class="wishlist-btn absolute bottom-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-surface/90 backdrop-blur-sm hover:text-danger hover:bg-surface flex items-center justify-center shadow-sm border border-line/60 transition active:scale-90"
+                th:classappend="${inWishlist} ? ' text-danger border-danger/40 is-wishlisted' : ' text-ink-muted'"
                 title="Yêu thích đặc sản"
                 aria-label="Yêu thích đặc sản">
-            <i data-lucide="heart" class="w-4 h-4"></i>
+            <i data-lucide="heart" class="w-4 h-4" th:classappend="${inWishlist} ? ' fill-current' : ''"></i>
         </button>
 
         <!-- Lớp phủ Tạm Hết Hàng (nếu hết hàng) -->

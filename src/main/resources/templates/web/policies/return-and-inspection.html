@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layouts/base :: html(
+        pageTitle=${pageTitle},
+        content=~{::#policyReturnContent},
+        pageMeta=~{},
+        extraCss=~{},
+        extraJs=~{}
+      )}">
+
+<div id="policyReturnContent" class="max-w-4xl mx-auto space-y-6">
+
+    <!-- Breadcrumb -->
+    <nav class="flex text-xs text-ink-muted" aria-label="Breadcrumb">
+        <ol class="inline-flex items-center space-x-1 md:space-x-2">
+            <li>
+                <a th:href="@{/}" class="hover:text-primary-700 flex items-center gap-1 transition">
+                    <i data-lucide="home" class="w-3.5 h-3.5"></i>
+                    <span>Trang chủ</span>
+                </a>
+            </li>
+            <li><i data-lucide="chevron-right" class="w-3.5 h-3.5 text-line"></i></li>
+            <li><span class="text-ink font-semibold">Chính sách kiểm hàng &amp; Đổi trả</span></li>
+        </ol>
+    </nav>
+
+    <!-- Khối tiêu đề -->
+    <section class="bg-surface rounded-3xl p-6 sm:p-8 border border-line shadow-soft space-y-4">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-50 text-primary-700 border border-primary-200/70 text-xs font-bold">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            <span>Quy định thực tế trên hệ thống VietSpecialty</span>
+        </div>
+        <h1 class="font-serif text-2xl sm:text-3xl font-bold text-ink leading-snug">
+            Chính sách kiểm hàng, Hủy đơn &amp; Hoàn tiền
+        </h1>
+        <p class="text-xs sm:text-sm text-ink-muted leading-relaxed">
+            Trang này mô tả đúng quy trình kiểm hàng, hủy đơn hàng và gửi yêu cầu hoàn tiền đang vận hành trên sàn thương mại điện tử đặc sản vùng miền VietSpecialty.
+        </p>
+    </section>
+
+    <!-- 1. Kiểm hàng & xác nhận nhận hàng -->
+    <section class="bg-surface rounded-3xl p-6 sm:p-8 border border-line shadow-soft space-y-4">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-primary-50 text-primary-700 flex items-center justify-center border border-primary-100 shrink-0">
+                <i data-lucide="package-search" class="w-5 h-5"></i>
+            </div>
+            <h2 class="font-serif text-lg sm:text-xl font-bold text-ink">1. Kiểm hàng khi nhận &amp; xác nhận giao hàng</h2>
+        </div>
+
+        <ul class="space-y-2.5 text-xs sm:text-sm text-ink leading-relaxed list-disc pl-5">
+            <li>
+                <strong>Đơn thanh toán khi nhận hàng (COD):</strong> người nhận kiểm tra tình trạng bên ngoài của kiện hàng, tem niêm phong và thông tin sản phẩm trước khi thanh toán tiền mặt cho bưu tá.
+            </li>
+            <li>
+                <strong>Xác nhận đã nhận hàng trên web:</strong> khi đơn hàng ở trạng thái <strong>Đang giao hàng</strong>, chủ tài khoản đặt mua có thể mở trang chi tiết đơn, bấm nút <strong>Đã nhận được hàng</strong> rồi xác nhận <strong>Đã nhận đủ hàng</strong> để chuyển đơn sang trạng thái <strong>Đã giao hàng</strong> (đối với đơn COD, hệ thống đồng thời ghi nhận trạng thái <strong>Đã thanh toán</strong>).
+            </li>
+            <li>
+                <strong>Tự động hoàn tất giao vận:</strong> nếu người mua không thao tác xác nhận trên web, hệ thống tự động chuyển các đơn đang ở trạng thái <strong>Đang giao hàng</strong> sang <strong>Đã giao hàng</strong> sau <strong th:text="${autoDeliverDays} + ' ngày'">7 ngày</strong> kể từ thời điểm gian hàng bàn giao vận chuyển.
+            </li>
+        </ul>
+    </section>
+
+    <!-- 2. Hủy đơn hàng trước khi giao -->
+    <section class="bg-surface rounded-3xl p-6 sm:p-8 border border-line shadow-soft space-y-4">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-red-50 text-danger flex items-center justify-center border border-red-100 shrink-0">
+                <i data-lucide="x-circle" class="w-5 h-5"></i>
+            </div>
+            <h2 class="font-serif text-lg sm:text-xl font-bold text-ink">2. Điều kiện &amp; thao tác hủy đơn hàng</h2>
+        </div>
+
+        <div class="space-y-3 text-xs sm:text-sm text-ink leading-relaxed">
+            <p>
+                <strong>Khi nào người mua tự hủy được:</strong> chỉ chính tài khoản đã đặt đơn mới hủy được đơn hàng, và chỉ khi đơn còn ở trạng thái <strong>Chờ thanh toán</strong> hoặc <strong>Chờ xác nhận</strong>.
+                Khi gian hàng đã xác nhận chuyển đơn sang <strong>Đang chuẩn bị hàng</strong> hoặc <strong>Đang giao hàng</strong>, chức năng tự hủy đơn trên web sẽ khóa lại.
+                Riêng đơn chọn thanh toán trực tuyến qua <strong>VNPay</strong> nhưng chưa hoàn tất thanh toán sau <strong th:text="${paymentTimeoutMinutes} + ' phút'">15 phút</strong> sẽ được hệ thống tự động hủy.
+            </p>
+
+            <div class="p-4 rounded-2xl bg-surface-muted/60 border border-line space-y-2">
+                <div class="font-bold text-ink text-xs uppercase tracking-wider">Các bước hủy đơn trên trang đơn hàng</div>
+                <ol class="space-y-1.5 list-decimal pl-5 text-xs sm:text-sm">
+                    <li>Mở mục <strong>Đơn mua của tôi</strong> trong menu tài khoản (trang <strong>Đơn hàng của tôi</strong>).</li>
+                    <li>Chọn đơn cần thao tác và bấm nút <strong>Chi tiết đơn hàng</strong>.</li>
+                    <li>Bấm nút <strong>Hủy đơn hàng</strong> ở cuối trang, chọn lý do hủy trong hộp thoại rồi bấm <strong>Xác nhận hủy</strong>.</li>
+                </ol>
+            </div>
+
+            <p class="text-xs text-ink-muted">
+                Sau khi đơn bị hủy, hệ thống tự động hoàn lại tồn kho sản phẩm và lượt mã giảm giá của gian hàng (mã giảm giá toàn sàn được hoàn lại khi toàn bộ đơn con trong cùng lần đặt đều đã hủy). Nếu đơn hàng đã ở trạng thái <strong>Đã thanh toán</strong> trước khi bị hủy, hệ thống tự động chuyển trạng thái thanh toán sang <strong>Chờ hoàn tiền</strong> để Ban quản trị xét duyệt hoàn trả.
+            </p>
+        </div>
+    </section>
+
+    <!-- 3. Điều kiện & các bước yêu cầu hoàn tiền -->
+    <section class="bg-surface rounded-3xl p-6 sm:p-8 border border-line shadow-soft space-y-4">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-secondary-100 text-secondary-700 flex items-center justify-center border border-secondary-300 shrink-0">
+                <i data-lucide="refresh-cw" class="w-5 h-5"></i>
+            </div>
+            <h2 class="font-serif text-lg sm:text-xl font-bold text-ink">3. Chính sách hoàn tiền &amp; hỗ trợ đổi trả</h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div class="p-4 rounded-2xl border border-line bg-surface-muted/40 space-y-1.5">
+                <div class="font-bold text-ink text-sm">Điều kiện gửi yêu cầu trên hệ thống</div>
+                <ul class="space-y-1 text-ink-muted list-disc pl-4 leading-relaxed">
+                    <li>Chỉ chủ tài khoản đặt đơn mới có quyền gửi yêu cầu.</li>
+                    <li>Đơn hàng phải ở trạng thái thanh toán <strong>Đã thanh toán</strong> và trạng thái đơn là <strong>Đã giao hàng</strong> (hoặc <strong>Đã hủy</strong>).</li>
+                    <li>Mỗi đơn hàng chỉ gửi yêu cầu hoàn tiền <strong>một lần duy nhất</strong> (không gửi lặp lại khi đơn đã ở trạng thái <strong>Chờ hoàn tiền</strong> hoặc <strong>Đã hoàn tiền</strong>).</li>
+                </ul>
+            </div>
+
+            <div class="p-4 rounded-2xl border border-line bg-surface-muted/40 space-y-1.5">
+                <div class="font-bold text-ink text-sm">Thời hạn tiếp nhận &amp; phạm vi xử lý</div>
+                <ul class="space-y-1 text-ink-muted list-disc pl-4 leading-relaxed">
+                    <li>Sàn ưu tiên tiếp nhận khiếu nại trong vòng <strong>48 giờ</strong> kể từ khi nhận hàng đối với sản phẩm hư hỏng, bể vỡ do vận chuyển, ẩm mốc hoặc không đúng mô tả.</li>
+                    <li>Hệ thống không khóa cứng nút gửi yêu cầu theo đồng hồ 48 giờ, nhưng <strong>mọi yêu cầu đều do Ban quản trị sàn xét duyệt thủ công</strong> (không tự động hoàn tiền tức thời).</li>
+                    <li>Trên web hiện chưa có luồng tự động tạo đơn đổi/gửi bù sản phẩm mới; nếu cần trao đổi đổi hàng, vui lòng liên hệ gian hàng hoặc bộ phận hỗ trợ.</li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="p-4 sm:p-5 rounded-2xl bg-primary-50/50 border border-primary-200/70 space-y-2.5">
+            <div class="font-bold text-primary-800 text-xs uppercase tracking-wider">Các bước gửi yêu cầu hoàn tiền trên trang đơn hàng</div>
+            <ol class="space-y-2 list-decimal pl-5 text-xs sm:text-sm text-ink leading-relaxed">
+                <li>Đăng nhập tài khoản đã đặt hàng, mở <strong>Đơn mua của tôi</strong> (trang <strong>Đơn hàng của tôi</strong>) và bấm <strong>Chi tiết đơn hàng</strong>.</li>
+                <li>Tại khu vực thao tác cuối trang chi tiết đơn, bấm nút <strong>Yêu cầu hoàn tiền</strong>.</li>
+                <li>Nhập rõ tình trạng sản phẩm vào ô <strong>Lý do hoàn tiền</strong> (bắt buộc từ <strong>5 đến 500 ký tự</strong>) rồi bấm <strong>Xác nhận gửi yêu cầu</strong>. <em>(Biểu mẫu hiện chỉ nhận nội dung chữ, chưa có ô tải ảnh đính kèm; bạn nên lưu giữ ảnh chụp kiện hàng thực tế để đối chiếu khi cần).</em></li>
+                <li>Theo dõi trạng thái ngay trên trang chi tiết đơn: hệ thống hiển thị <strong>“Yêu cầu hoàn tiền đang chờ Ban quản trị duyệt”</strong> và cập nhật thành <strong>“Đã hoàn tiền cho đơn hàng này”</strong> kèm thông báo tài khoản sau khi Ban quản trị xác nhận.</li>
+            </ol>
+        </div>
+    </section>
+
+    <!-- Liên kết hỗ trợ -->
+    <section class="bg-surface rounded-3xl p-6 border border-line shadow-soft flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
+        <div class="space-y-1">
+            <div class="font-bold text-sm text-ink">Cần hỗ trợ thêm về đơn hàng?</div>
+            <p class="text-ink-muted">
+                Liên hệ Hotline <strong>1900 8888</strong> (8h00 - 21h00) hoặc Email <strong>lienhe@vietspecialty.vn</strong> và nêu kèm mã đơn hàng để được kiểm tra.
+            </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <a th:href="@{/orders}" class="btn-primary py-2.5 px-4 text-xs font-semibold">Đơn hàng của tôi</a>
+            <a th:href="@{/policies/packaging-standards}" class="btn-outline py-2.5 px-4 text-xs font-semibold">Quy chuẩn đóng gói đặc sản</a>
+        </div>
+    </section>
+
+</div>
+</html>

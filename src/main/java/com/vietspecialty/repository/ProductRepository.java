@@ -28,6 +28,11 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     boolean existsBySlug(String slug);
 
+    boolean existsByIdAndStatus(Long id, ProductStatus status);
+
+    @Query("SELECT p.id FROM Product p WHERE p.id IN :ids AND p.status = com.vietspecialty.domain.enums.ProductStatus.ACTIVE")
+    List<Long> findActiveIdsByIdIn(@Param("ids") Collection<Long> ids);
+
     @EntityGraph(attributePaths = {"images", "shop", "province", "category"})
     Optional<Product> findByIdAndShopId(Long id, Long shopId);
 

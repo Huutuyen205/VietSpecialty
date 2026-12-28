@@ -12,210 +12,139 @@ import com.vietspecialty.mapper.ProductMapper;
 import com.vietspecialty.repository.*;
 import com.vietspecialty.service.ChatService;
 import com.vietspecialty.service.ai.ChatGuardrails;
+import com.vietspecialty.service.ai.ChatPrivacyDetector;
+import com.vietspecialty.service.ai.ChatResponseVerifier;
 import com.vietspecialty.service.ai.GeminiClient;
 import com.vietspecialty.service.ai.VietSpecialtyRagEngine;
 import com.vietspecialty.util.MoneyUtils;
 import com.vietspecialty.util.VietnameseTextUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class ChatServiceImpl implements ChatService {
 
     private final GeminiClient geminiClient;
     private final VietSpecialtyRagEngine ragEngine;
     private final ChatGuardrails guardrails;
+    private final ChatResponseVerifier responseVerifier;
+    private final ChatPrivacyDetector privacyDetector;
     private final ChatConversationRepository chatConversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final ProductRepository productRepository;
+    private final ProvinceRepository provinceRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final VoucherRepository voucherRepository;
     private final UserRepository userRepository;
+    private final PlatformTransactionManager transactionManager;
 
-    private static final Pattern ORDER_CODE_PATTERN = Pattern.compile("(?i)\\b(VS|VSG|ORD)[0-9A-Z-]{4,20}\\b");
-    private static final Pattern NON_PHONE_CHARS = Pattern.compile("[^0-9+]");
-    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
-    private static final Pattern NON_DIGITS_PATTERN = Pattern.compile("[^0-9]");
+    private static final int MAX_SAVE_RETRIES = 3;
 
+    // Hook package-private chỉ dùng trong bài test đồng thời để ép va chạm có kiểm soát khi lưu hội thoại
+    private volatile Runnable beforeSaveLookupHookForTesting;
+    private volatile Runnable afterMissingLookupHookForTesting;
+    private final AtomicInteger saveConflictRetryCountForTesting = new AtomicInteger();
+
+    void setSaveHooksForTesting(Runnable beforeLookup, Runnable afterMissingLookup) {
+        this.beforeSaveLookupHookForTesting = beforeLookup;
+        this.afterMissingLookupHookForTesting = afterMissingLookup;
+        this.saveConflictRetryCountForTesting.set(0);
+    }
+
+    int getSaveConflictRetryCountForTesting() {
+        return this.saveConflictRetryCountForTesting.get();
+    }
+
+    /**
+     * Tách thành 3 pha để KHÔNG giữ kết nối DB trong lúc gọi Gemini API:
+     * 1. Giao dịch ngắn (read-only) tải dữ liệu, kiểm tra quyền và chuẩn bị ngữ cảnh.
+     * 2. Gọi Gemini & kiểm chứng/dựng placeholder nguyên tử NGOÀI mọi giao dịch DB.
+     * 3. Giao dịch ngắn khóa dòng hội thoại trước khi kiểm tra sở hữu & lưu tin nhắn (thử lại khi có xung đột đồng thời).
+     *
+     * Hợp đồng gọi hàm: ở môi trường chạy thật (ví dụ ChatApiController), hàm này PHẢI được gọi ngoài mọi
+     * transaction đang mở. Nếu gọi từ bên trong một transaction bên ngoài (như các bài test @Transactional),
+     * PROPAGATION_REQUIRED sẽ tham gia transaction đó và giữ kết nối của transaction ngoài qua cả bước gọi LLM.
+     */
     @Override
-    @Transactional
     public ChatResponse sendMessage(Long userId, ChatRequest request) {
         String msg = request.message().trim();
         String requestedKey = (request.chatKey() != null && !request.chatKey().isBlank())
                 ? request.chatKey().trim()
                 : UUID.randomUUID().toString();
+        boolean outerTxActive = TransactionSynchronizationManager.isActualTransactionActive();
 
-        User user = userId != null ? userRepository.findById(userId).orElse(null) : null;
-
-        // 1. Lấy hoặc tạo ChatConversation. Nếu khóa hội thoại thuộc người khác (hoặc của tài khoản
-        //    đã đăng nhập mà người gọi là khách), KHÔNG dùng lại và KHÔNG lộ lịch sử: cấp hội thoại mới.
-        ChatConversation existing = chatConversationRepository.findBasicByChatKey(requestedKey).orElse(null);
-        String chatKey = requestedKey;
-        if (existing != null && existing.getUser() != null
-                && (userId == null || !existing.getUser().getId().equals(userId))) {
-            log.info("chatKey không thuộc phiên hiện tại (userId={}), cấp hội thoại mới", userId);
-            chatKey = "chat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-            existing = null;
-        }
-        final String resolvedKey = chatKey;
-        ChatConversation conversation = existing != null ? existing
-                : chatConversationRepository.save(ChatConversation.builder()
-                        .chatKey(resolvedKey)
-                        .user(user)
-                        .lastMessageAt(LocalDateTime.now())
-                        .build());
-        if (conversation.getUser() == null && user != null) {
-            conversation.setUser(user);
+        // Pha 1: Giao dịch ngắn tải dữ liệu & dựng ngữ cảnh có cấu trúc (kết thúc trước khi gọi LLM)
+        TransactionTemplate prepareTx = new TransactionTemplate(transactionManager);
+        prepareTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        prepareTx.setReadOnly(true);
+        PreparedTurn prepared = prepareTx.execute(status -> prepareTurn(userId, msg, requestedKey));
+        if (prepared == null) {
+            throw new IllegalStateException("Không thể chuẩn bị ngữ cảnh hội thoại");
         }
 
-        // 2. Truy xuất Trí nhớ Hội thoại Đa lượt (10 tin nhắn gần nhất, sắp xếp chuẩn theo ID giảm dần, bọc try/catch an toàn)
-        List<ChatMessage> recentMessages = new ArrayList<>();
-        try {
-            recentMessages.addAll(chatMessageRepository.findRecentMessages(
-                    conversation.getId(), PageRequest.of(0, 10)
-            ));
-            recentMessages.sort(Comparator.comparing(ChatMessage::getId, Comparator.nullsLast(Comparator.reverseOrder())));
-        } catch (Exception e) {
-            log.warn("Không thể đọc lịch sử tin nhắn cũ cho conversationId={} (chatKey={}): {}",
-                    conversation.getId(), chatKey, e.getMessage());
-        }
-
-        // 3. Tải dữ liệu thực tế từ Database (Multi-Source RAG: Products + Vouchers)
-        List<Product> allActiveProducts = loadAllActiveProductsInitialized();
-        List<Voucher> activeVouchers = loadAllActiveVouchers();
-
-        // 4. Trích xuất Active Product Context từ lượt BOT gợi ý gần nhất
-        List<Product> activeContextProducts = extractActiveProductContext(recentMessages, allActiveProducts);
-        List<Map<String, String>> historyTurns = buildChronologicalHistoryTurns(recentMessages);
-
-        List<Product> suggestedEntityProducts = new ArrayList<>();
-        ChatIntent intent;
-        String groundedReply;
-
-        // 5. KIỂM TRA HÀNG RÀO KHUÔN KHỔ WEBSITE (OUT-OF-SCOPE GUARDRAIL)
-        Optional<ChatGuardrails.Result> guardResult = guardrails.evaluate(msg, allActiveProducts, activeVouchers);
-        List<VietSpecialtyRagEngine.OutOfScopeCategory> outOfScopeCategories = ragEngine.detectOutOfScopeCategories(msg);
-        if (guardResult.isPresent()) {
-            intent = guardResult.get().intent();
-            groundedReply = guardResult.get().reply();
-            suggestedEntityProducts.addAll(guardResult.get().products());
-        } else if (!outOfScopeCategories.isEmpty()) {
-            intent = ChatIntent.OTHER;
-            groundedReply = ragEngine.buildOutOfScopeResponse(
-                    msg, outOfScopeCategories, allActiveProducts, activeVouchers, suggestedEntityProducts
-            );
-        } else if (isOrderLookupIntent(msg)) {
-            // 6. TRA CỨU ĐƠN HÀNG & KHÓA BẢO MẬT ĐƠN HÀNG (PRIVACY GUARDRAIL)
-            intent = ChatIntent.ORDER_LOOKUP;
-            groundedReply = handleOrderLookup(msg, user);
-        } else {
-            // 7. SUY LUẬN HỘI THOẠI ĐA LƯỢT & TƯ VẤN ĐẶC SẢN / VOUCHER / CHÍNH SÁCH ĐỘNG
-            List<Product> explicitProducts = ragEngine.findExplicitlyMentionedProducts(msg, allActiveProducts);
-            boolean hasAnaphora = ragEngine.hasAnaphoricProductReference(msg);
-
-            // Xác định sản phẩm mục tiêu cho câu hỏi nối tiếp (ưu tiên đại từ chỉ định "món này"/"2 hộp này" hoặc món vừa nhắc)
-            List<Product> targetProducts;
-            if (hasAnaphora && !activeContextProducts.isEmpty()) {
-                targetProducts = activeContextProducts;
-            } else if (!explicitProducts.isEmpty()) {
-                targetProducts = explicitProducts;
-            } else {
-                targetProducts = activeContextProducts;
-            }
-
-            if (ragEngine.isCalculationQuestion(msg) && !targetProducts.isEmpty()) {
-                // Lượt hỏi tính toán: "Nếu mình lấy 2 hộp này thì tổng bao nhiêu tiền và phí ship tính sao?"
-                intent = ChatIntent.PRODUCT_ADVICE;
-                Product target = targetProducts.get(0);
-                suggestedEntityProducts.add(target);
-                groundedReply = ragEngine.synthesizeQuantityAndShippingCalculation(msg, target, activeVouchers);
-            } else if (ragEngine.isProductAttributeDeepDiveQuestion(msg) && !targetProducts.isEmpty()) {
-                // Lượt hỏi sâu thuộc tính: "Món này bảo quản thế nào và hạn sử dụng bao lâu?"
-                intent = ChatIntent.PRODUCT_ADVICE;
-                suggestedEntityProducts.addAll(targetProducts);
-                groundedReply = ragEngine.synthesizeProductAttributeDeepDive(msg, targetProducts, activeVouchers);
-            } else if (ragEngine.isComparisonQuestion(msg) && (!targetProducts.isEmpty() || !allActiveProducts.isEmpty())) {
-                // Lượt hỏi so sánh các món vừa gợi ý
-                intent = ChatIntent.PRODUCT_ADVICE;
-                List<Product> toCompare = targetProducts.size() >= 2
-                        ? targetProducts
-                        : ragEngine.retrieveProductsMultiCriteria(msg, allActiveProducts, new VietSpecialtyRagEngine.BudgetFilter(null, null), 3);
-                suggestedEntityProducts.addAll(toCompare);
-                groundedReply = ragEngine.synthesizeProductComparison(toCompare);
-            } else if (ragEngine.isCheaperAlternativeQuestion(msg)) {
-                // Lượt hỏi tìm món rẻ hơn
-                intent = ChatIntent.PRODUCT_ADVICE;
-                Product ref = !targetProducts.isEmpty() ? targetProducts.get(0) : null;
-                groundedReply = ragEngine.synthesizeCheaperAlternatives(msg, ref, allActiveProducts, suggestedEntityProducts);
-            } else if (ragEngine.isVoucherInquiry(msg) && !isStrictPolicyOnlyQuestion(msg)) {
-                // Hỏi về mã giảm giá / voucher thực tế đang có trên sàn
-                intent = isPolicyDominantQuestion(msg) ? ChatIntent.POLICY : ChatIntent.PRODUCT_ADVICE;
-                groundedReply = ragEngine.synthesizeActiveVouchersResponse(
-                        msg, activeVouchers, activeContextProducts, allActiveProducts, suggestedEntityProducts
-                );
-            } else if (isPolicyDominantQuestion(msg)) {
-                // Hỏi về chính sách phí vận chuyển, đổi trả 48h, hoàn tiền, thanh toán VNPay/COD (Tổng hợp động theo ngữ cảnh)
-                intent = ChatIntent.POLICY;
-                groundedReply = ragEngine.synthesizeDynamicPolicyResponse(msg, activeContextProducts, activeVouchers);
-            } else if (isProductAdviceIntent(msg, explicitProducts)) {
-                intent = ChatIntent.PRODUCT_ADVICE;
-                Optional<String> unavailableOpt = ragEngine.detectUnavailableSpecialtyRequest(msg, explicitProducts);
-                if (unavailableOpt.isPresent()) {
-                    // Khóa Dữ liệu Thực tế: Trung thực báo món chưa mở bán & gợi ý đặc sản tương đương
-                    groundedReply = ragEngine.synthesizeUnavailableSpecialtyResponse(
-                            unavailableOpt.get(), msg, allActiveProducts, suggestedEntityProducts
-                    );
-                } else {
-                    VietSpecialtyRagEngine.BudgetFilter budgetFilter = ragEngine.extractBudgetFilter(msg);
-                    List<Product> retrieved = ragEngine.retrieveProductsMultiCriteria(msg, allActiveProducts, budgetFilter, 3);
-                    suggestedEntityProducts.addAll(retrieved);
-                    groundedReply = ragEngine.synthesizeContextualProductAdvice(msg, retrieved, budgetFilter, activeVouchers);
-                }
-            } else {
-                // Giao tiếp tự nhiên gắn liền với dữ liệu sống của sàn VietSpecialty
-                intent = ChatIntent.OTHER;
-                groundedReply = synthesizeDynamicGeneralConversation(
-                        msg, activeContextProducts, allActiveProducts, activeVouchers, suggestedEntityProducts
-                );
-            }
-        }
-
-        // 8. Nếu có API Key hợp lệ (AIza... hoặc AQ.), kết hợp Gemini Multi-turn LLM với toàn bộ danh mục sản phẩm đang bán.
-        // Các nhánh xác định (guardrail, ngoài phạm vi tiếng Việt, tra cứu đơn hàng tiếng Việt) trả thẳng từ DB/guard, không gửi sang LLM.
-        boolean english = guardrails.wantsEnglish(msg);
+        // Pha 2: Gọi Gemini & kiểm chứng/dựng placeholder NGOÀI giao dịch DB (không giữ connection trong pool)
+        List<Product> suggestedEntityProducts = new ArrayList<>(prepared.suggestedEntityProducts());
         String finalReply;
-        if ((guardResult.isPresent() && (!english || guardResult.get().english()))
-                || (!outOfScopeCategories.isEmpty() && !english)
-                || (intent == ChatIntent.ORDER_LOOKUP && !english)) {
-            finalReply = groundedReply;
+        if (!prepared.shouldCallLlm()) {
+            if (prepared.english() && prepared.intent() != ChatIntent.ORDER_LOOKUP && !prepared.alreadyEnglish()) {
+                finalReply = guardrails.englishFallback(
+                        prepared.intent(), msg, prepared.groundedReply(), suggestedEntityProducts
+                );
+            } else {
+                finalReply = prepared.groundedReply();
+            }
         } else {
-            String enhanced = tryEnhanceWithGeminiMultiTurn(
-                    msg, historyTurns, activeContextProducts, allActiveProducts, activeVouchers, groundedReply, english
+            String rawLlmReply = tryEnhanceWithGeminiMultiTurn(
+                    prepared.messageForLlm(),
+                    prepared.systemPrompt(),
+                    prepared.historyTurnsForLlm(),
+                    prepared.structuredFactsForLlm(),
+                    prepared.english()
             );
-            if (enhanced != null) {
-                finalReply = enhanced;
-                List<Product> mentionedInLlm = extractProductsMentionedInReply(enhanced, allActiveProducts);
-                if (!mentionedInLlm.isEmpty()) {
-                    suggestedEntityProducts.clear();
-                    suggestedEntityProducts.addAll(mentionedInLlm);
+            if (rawLlmReply != null) {
+                ChatResponseVerifier.RenderResult verified = responseVerifier.verifyAndRender(
+                        rawLlmReply,
+                        prepared.messageForLlm(),
+                        prepared.historyTurnsForLlm(),
+                        prepared.allActiveProducts(),
+                        prepared.activeVouchers(),
+                        ragEngine.shippingPolicy(),
+                        prepared.english()
+                );
+                if (verified.valid()) {
+                    finalReply = verified.renderedReply();
+                    // Thẻ sản phẩm, bộ nhớ ngữ cảnh và câu hỏi gợi ý lấy theo ID sản phẩm trong reply, rồi fallback danh sách code chọn
+                    LinkedHashSet<Product> mentioned = new LinkedHashSet<>(verified.referencedProducts());
+                    if (mentioned.isEmpty()) {
+                        mentioned.addAll(extractProductsMentionedInReply(finalReply, prepared.allActiveProducts()));
+                    }
+                    if (!mentioned.isEmpty()) {
+                        suggestedEntityProducts.clear();
+                        suggestedEntityProducts.addAll(mentioned.stream().limit(4).toList());
+                    }
+                } else {
+                    log.warn("Chat LLM reply rejected by verifier (reason={}); falling back to grounded reply",
+                            verified.reason());
+                    finalReply = buildFallbackReply(prepared, msg, suggestedEntityProducts);
                 }
             } else {
-                finalReply = english
-                        ? guardrails.englishFallback(intent, groundedReply, suggestedEntityProducts)
-                        : groundedReply;
+                finalReply = buildFallbackReply(prepared, msg, suggestedEntityProducts);
             }
         }
 
@@ -225,68 +154,434 @@ public class ChatServiceImpl implements ChatService {
                 .toList();
 
         List<String> suggestedQuestions = ragEngine.buildDynamicFollowUpQuestions(
-                intent, msg, suggestedEntityProducts, activeContextProducts, activeVouchers
+                prepared.intent(), msg, suggestedEntityProducts, prepared.activeContextProducts(), prepared.activeVouchers()
         );
 
-        // 9. Lưu tin nhắn người dùng và bot vào DB (flush ngay để các lượt hội thoại liên tiếp trong cùng transaction đọc được tức thì)
-        ChatMessage userMsg = ChatMessage.builder()
-                .conversation(conversation)
-                .role(ChatRole.USER)
-                .content(msg)
-                .intent(intent)
-                .build();
-        chatMessageRepository.saveAndFlush(userMsg);
-
-        // Nếu lượt này không gợi ý sản phẩm mới nhưng có activeContextProducts, giữ tiếp mạch sản phẩm cho lượt sau
         List<Product> productsToPersistInMemory = !suggestedEntityProducts.isEmpty()
                 ? suggestedEntityProducts
-                : activeContextProducts;
+                : prepared.activeContextProducts();
 
         String productIdsStr = productsToPersistInMemory.stream()
                 .map(p -> String.valueOf(p.getId()))
                 .distinct()
                 .collect(Collectors.joining(","));
 
-        ChatMessage botMsg = ChatMessage.builder()
+        // Pha 3: Giao dịch ngắn khóa dòng hội thoại & lưu cặp tin nhắn user/bot
+        String savedChatKey = persistTurnWithRaceRetry(
+                userId, prepared.chatKey(), msg, finalReply, prepared.intent(), productIdsStr, outerTxActive
+        );
+
+        return new ChatResponse(finalReply, prepared.intent(), savedChatKey, suggestedProducts, suggestedQuestions);
+    }
+
+    private PreparedTurn prepareTurn(Long userId, String msg, String requestedKey) {
+        User user = userId != null ? userRepository.findById(userId).orElse(null) : null;
+
+        ChatConversation existing = chatConversationRepository.findBasicByChatKey(requestedKey).orElse(null);
+        String chatKey = requestedKey;
+        if (existing != null && existing.getUser() != null
+                && (userId == null || !existing.getUser().getId().equals(userId))) {
+            log.info("chatKey không thuộc phiên hiện tại (userId={}), cấp hội thoại mới", userId);
+            chatKey = generateChatKey();
+            existing = null;
+        }
+
+        List<ChatMessage> recentMessages = new ArrayList<>();
+        if (existing != null) {
+            try {
+                recentMessages.addAll(chatMessageRepository.findRecentMessages(
+                        existing.getId(), PageRequest.of(0, 10)
+                ));
+                recentMessages.sort(Comparator.comparing(ChatMessage::getId, Comparator.nullsLast(Comparator.reverseOrder())));
+            } catch (Exception e) {
+                log.warn("Không thể đọc lịch sử tin nhắn cũ cho conversationId={}: {}",
+                        existing.getId(), e.getClass().getSimpleName());
+            }
+        }
+
+        List<Product> allActiveProducts = loadAllActiveProductsInitialized();
+        List<Voucher> activeVouchers = loadAllActiveVouchers();
+        Set<String> provinceNames = loadNormalizedProvinceNames();
+        Set<String> catalogWords = collectCatalogWords(allActiveProducts);
+
+        List<Product> activeContextProducts = extractActiveProductContext(recentMessages, allActiveProducts);
+        List<Map<String, String>> rawSafeHistory = buildChronologicalHistoryTurns(recentMessages, provinceNames, catalogWords);
+
+        List<Product> suggestedEntityProducts = new ArrayList<>();
+        ChatIntent intent;
+        String groundedReply;
+        boolean english = guardrails.wantsEnglish(msg);
+        boolean alreadyEnglish = false;
+
+        // Khi đang chờ xác minh đơn hàng, mọi tin nhắn có chuỗi số giống SĐT đều được xử lý cục bộ như lượt xác minh
+        Optional<PendingOrderVerification> pendingVerification = findPendingOrderVerification(recentMessages);
+        Optional<ChatGuardrails.Result> guardResult = Optional.empty();
+        List<VietSpecialtyRagEngine.OutOfScopeCategory> outOfScopeCategories = List.of();
+
+        if (pendingVerification.isPresent() && privacyDetector.containsPhoneLikeRun(msg)
+                && !privacyDetector.containsOrderOrTrackingCode(msg)) {
+            intent = ChatIntent.ORDER_LOOKUP;
+            boolean replyEnglish = english || pendingVerification.get().english();
+            english = replyEnglish;
+            groundedReply = handleOrderLookup(pendingVerification.get().orderCode() + " " + msg, user, replyEnglish);
+            alreadyEnglish = replyEnglish;
+        } else {
+            guardResult = guardrails.evaluate(msg, allActiveProducts, activeVouchers);
+            outOfScopeCategories = ragEngine.detectOutOfScopeCategories(msg);
+            if (guardResult.isPresent()) {
+                intent = guardResult.get().intent();
+                groundedReply = guardResult.get().reply();
+                alreadyEnglish = guardResult.get().english();
+                suggestedEntityProducts.addAll(guardResult.get().products());
+            } else if (!outOfScopeCategories.isEmpty()) {
+                intent = ChatIntent.OTHER;
+                groundedReply = ragEngine.buildOutOfScopeResponse(
+                        msg, outOfScopeCategories, allActiveProducts, activeVouchers, suggestedEntityProducts
+                );
+            } else if (isOrderLookupIntent(msg)) {
+                intent = ChatIntent.ORDER_LOOKUP;
+                groundedReply = handleOrderLookup(msg, user, english);
+                alreadyEnglish = english;
+            } else {
+                List<Product> explicitProducts = ragEngine.findExplicitlyMentionedProducts(msg, allActiveProducts);
+                boolean hasAnaphora = ragEngine.hasAnaphoricProductReference(msg);
+
+                List<Product> targetProducts;
+                if (hasAnaphora && !activeContextProducts.isEmpty()) {
+                    targetProducts = activeContextProducts;
+                } else if (!explicitProducts.isEmpty()) {
+                    targetProducts = explicitProducts;
+                } else {
+                    targetProducts = activeContextProducts;
+                }
+
+                if (ragEngine.isCalculationQuestion(msg) && !targetProducts.isEmpty()) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    Product target = targetProducts.get(0);
+                    suggestedEntityProducts.add(target);
+                    groundedReply = ragEngine.synthesizeQuantityAndShippingCalculation(msg, target, activeVouchers);
+                } else if (ragEngine.isProductAttributeDeepDiveQuestion(msg) && !targetProducts.isEmpty()) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    suggestedEntityProducts.addAll(targetProducts);
+                    groundedReply = ragEngine.synthesizeProductAttributeDeepDive(msg, targetProducts, activeVouchers);
+                } else if (ragEngine.isComparisonQuestion(msg) && (!targetProducts.isEmpty() || !allActiveProducts.isEmpty())) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    List<Product> toCompare = targetProducts.size() >= 2
+                            ? targetProducts
+                            : ragEngine.retrieveProductsMultiCriteria(msg, allActiveProducts, new VietSpecialtyRagEngine.BudgetFilter(null, null), 3);
+                    suggestedEntityProducts.addAll(toCompare);
+                    groundedReply = ragEngine.synthesizeProductComparison(toCompare);
+                } else if (ragEngine.isCheaperAlternativeQuestion(msg)) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    Product ref = !targetProducts.isEmpty() ? targetProducts.get(0) : null;
+                    groundedReply = ragEngine.synthesizeCheaperAlternatives(msg, ref, allActiveProducts, suggestedEntityProducts);
+                } else if (ragEngine.isVoucherInquiry(msg) && !isStrictPolicyOnlyQuestion(msg)) {
+                    intent = isPolicyDominantQuestion(msg) ? ChatIntent.POLICY : ChatIntent.PRODUCT_ADVICE;
+                    groundedReply = ragEngine.synthesizeActiveVouchersResponse(
+                            msg, activeVouchers, activeContextProducts, allActiveProducts, suggestedEntityProducts
+                    );
+                } else if (isPolicyDominantQuestion(msg)) {
+                    intent = ChatIntent.POLICY;
+                    groundedReply = ragEngine.synthesizeDynamicPolicyResponse(msg, activeContextProducts, activeVouchers);
+                } else if (isProductAdviceIntent(msg, explicitProducts)) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    Optional<String> unavailableOpt = ragEngine.detectUnavailableSpecialtyRequest(msg, explicitProducts);
+                    if (unavailableOpt.isPresent()) {
+                        groundedReply = ragEngine.synthesizeUnavailableSpecialtyResponse(
+                                unavailableOpt.get(), msg, allActiveProducts, suggestedEntityProducts
+                        );
+                    } else {
+                        VietSpecialtyRagEngine.BudgetFilter budgetFilter = ragEngine.extractBudgetFilter(msg);
+                        List<Product> retrieved = ragEngine.retrieveProductsMultiCriteria(msg, allActiveProducts, budgetFilter, 3);
+                        suggestedEntityProducts.addAll(retrieved);
+                        groundedReply = ragEngine.synthesizeContextualProductAdvice(msg, retrieved, budgetFilter, activeVouchers);
+                    }
+                } else if (!explicitProducts.isEmpty() && english) {
+                    intent = ChatIntent.PRODUCT_ADVICE;
+                    suggestedEntityProducts.addAll(explicitProducts);
+                    groundedReply = ragEngine.synthesizeProductAttributeDeepDive(msg, explicitProducts, activeVouchers);
+                } else {
+                    intent = ChatIntent.OTHER;
+                    groundedReply = synthesizeDynamicGeneralConversation(
+                            msg, activeContextProducts, allActiveProducts, activeVouchers, suggestedEntityProducts
+                    );
+                }
+            }
+        }
+
+        // Chữ số nhạy cảm (8+ chữ số / mã đơn / mã vận đơn) luôn xử lý cục bộ; tên & địa chỉ chỉ ẩn bằng "[đã ẩn]" rồi tiếp tục gọi Gemini
+        boolean hasSensitiveDigitsOrCodes = privacyDetector.containsSensitiveDigitsOrCodes(msg);
+        boolean bypassLlm = (guardResult.isPresent() && (!english || guardResult.get().english()))
+                || (!outOfScopeCategories.isEmpty() && !english)
+                || intent == ChatIntent.ORDER_LOOKUP
+                || hasSensitiveDigitsOrCodes;
+
+        String systemPrompt = null;
+        List<Map<String, String>> historyForLlm = List.of();
+        String messageForLlm = msg;
+        String structuredFactsForLlm = null;
+        if (!bypassLlm) {
+            messageForLlm = privacyDetector.redactNamesAndAddresses(msg, provinceNames, catalogWords);
+            systemPrompt = ragEngine.buildGroundedSystemPrompt(activeContextProducts, allActiveProducts, activeVouchers);
+            historyForLlm = sanitizeHistoryForLlm(rawSafeHistory, activeVouchers);
+            structuredFactsForLlm = buildStructuredFactsForLlm(intent, messageForLlm, suggestedEntityProducts, activeContextProducts);
+        }
+
+        return new PreparedTurn(
+                chatKey,
+                intent,
+                groundedReply,
+                english,
+                alreadyEnglish,
+                !bypassLlm,
+                messageForLlm,
+                systemPrompt,
+                historyForLlm,
+                structuredFactsForLlm,
+                allActiveProducts,
+                activeContextProducts,
+                suggestedEntityProducts,
+                activeVouchers
+        );
+    }
+
+    private String buildStructuredFactsForLlm(
+            ChatIntent intent,
+            String sanitizedMsg,
+            List<Product> selectedProducts,
+            List<Product> activeContextProducts
+    ) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("- Ý định phát hiện: ").append(intent.name()).append("\n");
+        List<Product> idsToShow = !selectedProducts.isEmpty() ? selectedProducts : activeContextProducts;
+        if (!idsToShow.isEmpty()) {
+            String ids = idsToShow.stream()
+                    .filter(p -> p.getId() != null)
+                    .map(p -> "P" + p.getId())
+                    .distinct()
+                    .collect(Collectors.joining(", "));
+            if (!ids.isEmpty()) {
+                sb.append("- ID sản phẩm gợi ý (dùng {{P<id>}}): ").append(ids).append("\n");
+            }
+        }
+        if (ragEngine.isCalculationQuestion(sanitizedMsg)) {
+            sb.append("- Số lượng khách hỏi: ").append(ragEngine.extractRequestedQuantity(sanitizedMsg)).append("\n");
+        }
+        VietSpecialtyRagEngine.BudgetFilter budget = ragEngine.extractBudgetFilter(sanitizedMsg);
+        if (budget.hasConstraint()) {
+            sb.append("- Ngân sách khách nêu: ");
+            if (budget.minPrice() != null) sb.append("từ ").append(MoneyUtils.formatVnd(budget.minPrice())).append(" ");
+            if (budget.maxPrice() != null) sb.append("tối đa ").append(MoneyUtils.formatVnd(budget.maxPrice()));
+            sb.append("\n");
+        }
+        return sb.toString().trim();
+    }
+
+    private List<Map<String, String>> sanitizeHistoryForLlm(
+            List<Map<String, String>> rawSafeHistory,
+            List<Voucher> vouchers
+    ) {
+        if (rawSafeHistory == null || rawSafeHistory.isEmpty()) return List.of();
+        List<Map<String, String>> out = new ArrayList<>(rawSafeHistory.size());
+        for (Map<String, String> turn : rawSafeHistory) {
+            String role = turn.getOrDefault("role", "user");
+            String content = turn.getOrDefault("content", "");
+            if ("model".equals(role)) {
+                content = responseVerifier.sanitizeBotHistoryForModel(content, vouchers);
+            }
+            out.add(Map.of("role", role, "content", content));
+        }
+        return out;
+    }
+
+    private Set<String> loadNormalizedProvinceNames() {
+        Set<String> names = new HashSet<>();
+        try {
+            for (Province pr : provinceRepository.findAll()) {
+                if (pr.getName() != null && !pr.getName().isBlank()) {
+                    names.add(VietnameseTextUtils.normalizeSearchText(pr.getName()));
+                }
+            }
+        } catch (Exception ignored) {}
+        return names;
+    }
+
+    private Set<String> collectCatalogWords(List<Product> products) {
+        Set<String> phrases = new HashSet<>();
+        for (Product p : products) {
+            if (p.getName() == null || p.getName().isBlank()) continue;
+            String norm = VietnameseTextUtils.normalizeSearchText(p.getName());
+            if (!norm.isBlank()) {
+                phrases.add(norm);
+                String[] parts = norm.split("\\s+");
+                if (parts.length >= 2) {
+                    phrases.add(parts[0] + " " + parts[1]);
+                }
+                if (parts.length >= 3) {
+                    phrases.add(parts[0] + " " + parts[1] + " " + parts[2]);
+                }
+            }
+        }
+        return phrases;
+    }
+
+    private Optional<PendingOrderVerification> findPendingOrderVerification(List<ChatMessage> recentMessages) {
+        if (recentMessages == null || recentMessages.isEmpty()) return Optional.empty();
+        ChatMessage latestBot = null;
+        ChatMessage latestUser = null;
+        for (ChatMessage m : recentMessages) {
+            if (latestBot == null && m.getRole() == ChatRole.BOT) {
+                latestBot = m;
+            } else if (latestBot != null && m.getRole() == ChatRole.USER) {
+                latestUser = m;
+                break;
+            }
+        }
+        if (latestBot == null || latestBot.getIntent() != ChatIntent.ORDER_LOOKUP) {
+            return Optional.empty();
+        }
+        String botContent = latestBot.getContent() != null ? latestBot.getContent() : "";
+        String normBot = VietnameseTextUtils.normalizeSearchText(botContent);
+        boolean asksVerify = normBot.contains("xac minh") || normBot.contains("verify")
+                || normBot.contains("so dien thoai nguoi nhan") || normBot.contains("phone number");
+        if (!asksVerify) return Optional.empty();
+
+        List<String> codes = privacyDetector.extractOrderCodeCandidates(botContent);
+        if (codes.isEmpty() && latestUser != null) {
+            codes = privacyDetector.extractOrderCodeCandidates(latestUser.getContent());
+        }
+        if (codes.isEmpty()) return Optional.empty();
+        boolean botIsEnglish = normBot.contains("verify") || normBot.contains("phone number");
+        return Optional.of(new PendingOrderVerification(codes.get(0), botIsEnglish));
+    }
+
+    private String persistTurnWithRaceRetry(
+            Long userId,
+            String initialChatKey,
+            String msg,
+            String finalReply,
+            ChatIntent intent,
+            String productIdsStr,
+            boolean outerTxActive
+    ) {
+        TransactionTemplate saveTx = new TransactionTemplate(transactionManager);
+        saveTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        saveTx.setReadOnly(false);
+
+        int maxAttempts = outerTxActive ? 1 : (1 + MAX_SAVE_RETRIES);
+        String currentChatKey = initialChatKey;
+        RuntimeException lastConflict = null;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            final String keyForAttempt = currentChatKey;
+            try {
+                String persistedKey = saveTx.execute(status -> persistTurnInTransaction(
+                        userId, keyForAttempt, msg, finalReply, intent, productIdsStr
+                ));
+                return persistedKey != null ? persistedKey : keyForAttempt;
+            } catch (DataIntegrityViolationException | ConcurrencyFailureException ex) {
+                saveConflictRetryCountForTesting.incrementAndGet();
+                lastConflict = ex;
+                if (attempt < maxAttempts) {
+                    log.debug("Xung đột đồng thời khi lưu hội thoại ({}), thử lại lần {}",
+                            ex.getClass().getSimpleName(), attempt + 1);
+                }
+            }
+        }
+        throw lastConflict;
+    }
+
+    private String persistTurnInTransaction(
+            Long userId,
+            String chatKey,
+            String msg,
+            String finalReply,
+            ChatIntent intent,
+            String productIdsStr
+    ) {
+        Runnable beforeHook = this.beforeSaveLookupHookForTesting;
+        if (beforeHook != null) beforeHook.run();
+
+        User user = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        // Khóa dòng hội thoại (SELECT ... FOR UPDATE) TRƯỚC khi kiểm tra quyền sở hữu và TRƯỚC khi chèn chat_messages
+        ChatConversation existing = chatConversationRepository.findByChatKeyForUpdate(chatKey).orElse(null);
+        if (existing == null) {
+            Runnable afterMissingHook = this.afterMissingLookupHookForTesting;
+            if (afterMissingHook != null) afterMissingHook.run();
+        }
+
+        String resolvedKey = chatKey;
+        if (existing != null && existing.getUser() != null
+                && (userId == null || !existing.getUser().getId().equals(userId))) {
+            resolvedKey = generateChatKey();
+            existing = null;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        ChatConversation conversation;
+        if (existing != null) {
+            conversation = existing;
+            if (conversation.getUser() == null && user != null) {
+                conversation.setUser(user);
+            }
+            conversation.setLastMessageAt(now);
+            chatConversationRepository.saveAndFlush(conversation);
+        } else {
+            conversation = chatConversationRepository.saveAndFlush(ChatConversation.builder()
+                    .chatKey(resolvedKey)
+                    .user(user)
+                    .lastMessageAt(now)
+                    .build());
+        }
+
+        chatMessageRepository.saveAndFlush(ChatMessage.builder()
+                .conversation(conversation)
+                .role(ChatRole.USER)
+                .content(msg)
+                .intent(intent)
+                .build());
+
+        chatMessageRepository.saveAndFlush(ChatMessage.builder()
                 .conversation(conversation)
                 .role(ChatRole.BOT)
                 .content(finalReply)
                 .intent(intent)
                 .suggestedProductIds(productIdsStr)
-                .build();
-        chatMessageRepository.saveAndFlush(botMsg);
+                .build());
 
-        conversation.setLastMessageAt(LocalDateTime.now());
-        chatConversationRepository.saveAndFlush(conversation);
+        return resolvedKey;
+    }
 
-        return new ChatResponse(finalReply, intent, chatKey, suggestedProducts, suggestedQuestions);
+    private String buildFallbackReply(PreparedTurn prepared, String msg, List<Product> suggestedEntityProducts) {
+        return prepared.english()
+                ? guardrails.englishFallback(prepared.intent(), msg, prepared.groundedReply(), suggestedEntityProducts)
+                : prepared.groundedReply();
+    }
+
+    private static String generateChatKey() {
+        return "chat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
     private String tryEnhanceWithGeminiMultiTurn(
-            String currentMessage,
+            String sanitizedUserMessage,
+            String systemPrompt,
             List<Map<String, String>> historyTurns,
-            List<Product> activeContextProducts,
-            List<Product> allActiveProducts,
-            List<Voucher> activeVouchers,
-            String groundedReply,
+            String structuredFacts,
             boolean english
     ) {
-        String systemPrompt = ragEngine.buildGroundedSystemPrompt(
-                activeContextProducts, allActiveProducts, activeVouchers
-        );
-        String userPromptWithFacts = "Tin nhắn khách hàng: \"" + currentMessage + "\"\n\n" +
-                "[BẢN NHÁP THAM KHẢO TỪ HỆ THỐNG TỪ KHÓA (chỉ dùng để tham khảo, có thể chưa hiểu đúng hoàn toàn ý khách)]:\n" +
-                groundedReply + "\n\n" +
-                "Hãy tự hiểu đúng nhu cầu thực sự của khách hàng dựa trên lịch sử hội thoại và câu hỏi hiện tại, chọn các đặc sản phù hợp nhất từ TOÀN BỘ danh sách sản phẩm đang bán trong system instruction, và trả lời thật tự nhiên, thân thiện, thuyết phục. " +
-                "Giữ chính xác 100% tên sản phẩm, con số giá tiền, trọng lượng, hạn dùng, cách bảo quản, mã voucher theo dữ liệu trong system instruction; tuyệt đối không bịa thông tin hay sản phẩm không có trong danh sách." +
-                (english ? "\nIMPORTANT: The customer wants an English reply. Answer entirely in English (keep product names and prices exactly as given)." : "");
+        String userPrompt = "Tin nhắn khách hàng: \"" + sanitizedUserMessage + "\"\n\n" +
+                "[NGỮ CẢNH HỆ THỐNG]:\n" + structuredFacts + "\n\n" +
+                "Hãy trả lời tự nhiên, ngắn gọn, thân thiện dựa trên danh sách sản phẩm và voucher trong system instruction. " +
+                "QUAN TRỌNG: Tuyệt đối KHÔNG viết số tiền, mã giảm giá hay phần trăm giảm giá thô; BẮT BUỘC dùng placeholder nguyên tử {{P<id>}}, {{TOTAL:...}}, {{FREESHIP_GAP:...}}, {{V:<CODE>}}, {{SHIP}}. " +
+                "Nếu trường nào ghi 'chưa có thông tin', hãy nói rõ là chưa có thông tin thay vì tự đoán." +
+                (english ? "\nIMPORTANT: Reply entirely in English. Still use {{...}} placeholders for all prices, totals, shipping fees, and voucher codes, and say 'no information available' for missing fields." : "");
 
-        String llmReply = geminiClient.generateMultiTurnContent(systemPrompt, historyTurns, userPromptWithFacts);
+        String llmReply = geminiClient.generateMultiTurnContent(systemPrompt, historyTurns, userPrompt);
         if (llmReply != null && !llmReply.isBlank()) {
             return llmReply;
         }
         geminiClient.logFallback(geminiClient.isEnabled() ? "Gemini lỗi/không trả kết quả" : "chưa cấu hình khóa Gemini");
-        return null; // caller dùng câu trả lời dự phòng (tiếng Việt, hoặc tiếng Anh dựng từ dữ liệu thật)
+        return null;
     }
 
     private List<Product> extractProductsMentionedInReply(String reply, List<Product> allActiveProducts) {
@@ -294,21 +589,39 @@ public class ChatServiceImpl implements ChatService {
             return List.of();
         }
         String normReply = VietnameseTextUtils.normalizeSearchText(reply);
-        List<Map.Entry<Integer, Product>> matches = new ArrayList<>();
+        record NameSpan(int start, int end, Product product) {}
+        List<NameSpan> candidates = new ArrayList<>();
         for (Product p : allActiveProducts) {
             if (p.getName() == null || p.getName().isBlank()) continue;
             String normName = VietnameseTextUtils.normalizeSearchText(p.getName());
-            int idx = normReply.indexOf(normName);
-            if (idx >= 0) {
-                matches.add(Map.entry(idx, p));
+            if (normName.isBlank()) continue;
+            int from = 0;
+            while (from <= normReply.length() - normName.length()) {
+                int idx = normReply.indexOf(normName, from);
+                if (idx < 0) break;
+                int end = idx + normName.length();
+                boolean leftOk = idx == 0 || !Character.isLetterOrDigit(normReply.charAt(idx - 1));
+                boolean rightOk = end == normReply.length() || !Character.isLetterOrDigit(normReply.charAt(end));
+                if (leftOk && rightOk) {
+                    candidates.add(new NameSpan(idx, end, p));
+                }
+                from = idx + 1;
             }
         }
-        matches.sort(Comparator.comparingInt(Map.Entry::getKey));
-        return matches.stream()
-                .map(Map.Entry::getValue)
-                .distinct()
-                .limit(4)
-                .toList();
+        // Ưu tiên tên dài hơn trước và loại bỏ tên ngắn bị chồng lấn (vd: "Trà Sen Tây Hồ" không kéo theo "Trà Sen")
+        candidates.sort((a, b) -> {
+            int lenCmp = Integer.compare(b.end() - b.start(), a.end() - a.start());
+            return lenCmp != 0 ? lenCmp : Integer.compare(a.start(), b.start());
+        });
+        List<NameSpan> accepted = new ArrayList<>();
+        for (NameSpan c : candidates) {
+            boolean overlaps = accepted.stream().anyMatch(a -> c.start() < a.end() && c.end() > a.start());
+            if (!overlaps) {
+                accepted.add(c);
+            }
+        }
+        accepted.sort(Comparator.comparingInt(NameSpan::start));
+        return accepted.stream().map(NameSpan::product).distinct().limit(4).toList();
     }
 
     private List<Product> loadAllActiveProductsInitialized() {
@@ -320,9 +633,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private List<Product> extractActiveProductContext(List<ChatMessage> recentMessages, List<Product> allActiveProducts) {
-        if (recentMessages == null || recentMessages.isEmpty()) {
-            return List.of();
-        }
+        if (recentMessages == null || recentMessages.isEmpty()) return List.of();
         Map<Long, Product> productMap = allActiveProducts.stream()
                 .collect(Collectors.toMap(Product::getId, p -> p, (a, b) -> a));
 
@@ -331,41 +642,60 @@ public class ChatServiceImpl implements ChatService {
                 List<Product> context = new ArrayList<>();
                 for (String rawId : m.getSuggestedProductIds().split(",")) {
                     try {
-                        Long pid = Long.parseLong(rawId.trim());
-                        Product found = productMap.get(pid);
-                        if (found != null && !context.contains(found)) {
-                            context.add(found);
-                        }
+                        Product found = productMap.get(Long.parseLong(rawId.trim()));
+                        if (found != null && !context.contains(found)) context.add(found);
                     } catch (NumberFormatException ignored) {}
                 }
-                if (!context.isEmpty()) {
-                    return context;
-                }
+                if (!context.isEmpty()) return context;
             }
         }
         return List.of();
     }
 
-    private List<Map<String, String>> buildChronologicalHistoryTurns(List<ChatMessage> recentMessages) {
-        if (recentMessages == null || recentMessages.isEmpty()) {
-            return List.of();
-        }
+    /**
+     * Dựng lịch sử theo thứ tự thời gian gửi sang Gemini: loại bỏ toàn bộ lượt ORDER_LOOKUP (cả user và bot)
+     * và lượt chứa chuỗi số/mã đơn nhạy cảm; đồng thời ẩn tên người nhận/địa chỉ bằng "[đã ẩn]".
+     */
+    private List<Map<String, String>> buildChronologicalHistoryTurns(
+            List<ChatMessage> recentMessages,
+            Set<String> provinceNames,
+            Set<String> catalogWords
+    ) {
+        if (recentMessages == null || recentMessages.isEmpty()) return List.of();
         List<ChatMessage> chronological = new ArrayList<>(recentMessages);
         Collections.reverse(chronological);
 
+        boolean[] exclude = new boolean[chronological.size()];
+        for (int i = 0; i < chronological.size(); i++) {
+            ChatMessage m = chronological.get(i);
+            boolean sensitive = m.getIntent() == ChatIntent.ORDER_LOOKUP
+                    || privacyDetector.containsSensitiveDigitsOrCodes(m.getContent());
+            if (sensitive) {
+                exclude[i] = true;
+                if (m.getRole() == ChatRole.USER && i + 1 < chronological.size()
+                        && chronological.get(i + 1).getRole() == ChatRole.BOT) {
+                    exclude[i + 1] = true;
+                } else if (m.getRole() == ChatRole.BOT && i - 1 >= 0
+                        && chronological.get(i - 1).getRole() == ChatRole.USER) {
+                    exclude[i - 1] = true;
+                }
+            }
+        }
+
         List<Map<String, String>> turns = new ArrayList<>();
-        for (ChatMessage m : chronological) {
+        for (int i = 0; i < chronological.size(); i++) {
+            if (exclude[i]) continue;
+            ChatMessage m = chronological.get(i);
             String role = m.getRole() == ChatRole.BOT ? "model" : "user";
-            turns.add(Map.of(
-                    "role", role,
-                    "content", m.getContent() != null ? m.getContent() : ""
-            ));
+            String content = m.getContent() != null ? m.getContent() : "";
+            content = privacyDetector.redactNamesAndAddresses(content, provinceNames, catalogWords);
+            turns.add(Map.of("role", role, "content", content));
         }
         return turns;
     }
 
     private boolean isOrderLookupIntent(String msg) {
-        if (ORDER_CODE_PATTERN.matcher(msg).find()) {
+        if (privacyDetector.containsOrderOrTrackingCode(msg)) {
             return true;
         }
         String norm = VietnameseTextUtils.normalizeSearchText(msg);
@@ -374,7 +704,24 @@ public class ChatServiceImpl implements ChatService {
                 || norm.contains("don cua toi") || norm.contains("kiem tra don")) {
             return true;
         }
-        // Nếu chứa "đơn hàng" nhưng không phải hỏi phí ship / freeship / voucher cho đơn hàng
+        String padded = " " + norm.replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim() + " ";
+        boolean englishOrderTracking = padded.contains(" my order ") || padded.contains(" my orders ")
+                || padded.contains(" track order ") || padded.contains(" track my order ")
+                || padded.contains(" check order ") || padded.contains(" check my order ")
+                || padded.contains(" order status ") || padded.contains(" look up order ")
+                || padded.contains(" lookup order ") || padded.contains(" order lookup ")
+                || padded.contains(" tracking number ") || padded.contains(" track package ")
+                || padded.contains(" track parcel ") || padded.contains(" my package ")
+                || padded.contains(" my parcel ") || padded.contains(" where is my package ")
+                || padded.contains(" where is my parcel ");
+        boolean englishPolicyOrEdit = padded.contains(" cancel ") || padded.contains(" refund ")
+                || padded.contains(" return ") || padded.contains(" exchange ")
+                || padded.contains(" fee ") || padded.contains(" cost ") || padded.contains(" how much ")
+                || padded.contains(" payment ") || padded.contains(" voucher ") || padded.contains(" discount ")
+                || padded.contains(" change ") || padded.contains(" edit ") || padded.contains(" update ");
+        if (englishOrderTracking && !englishPolicyOrEdit) {
+            return true;
+        }
         if (norm.contains("don hang") && !norm.contains("phi ship") && !norm.contains("van chuyen")
                 && !norm.contains("freeship") && !norm.contains("mien phi") && !norm.contains("voucher")
                 && !norm.contains("ma giam gia") && !norm.contains("toi thieu")) {
@@ -398,13 +745,8 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private boolean isProductAdviceIntent(String msg, List<Product> explicitProducts) {
-        if (!explicitProducts.isEmpty()) {
-            return true;
-        }
-        VietSpecialtyRagEngine.BudgetFilter budget = ragEngine.extractBudgetFilter(msg);
-        if (budget.hasConstraint()) {
-            return true;
-        }
+        if (!explicitProducts.isEmpty()) return true;
+        if (ragEngine.extractBudgetFilter(msg).hasConstraint()) return true;
         String norm = VietnameseTextUtils.normalizeSearchText(msg);
         String[] keywords = {
                 "dac san", "qua", "bieu", "tang", "tet", "sep", "mon nham", "moi nham", "nham", "nhau",
@@ -424,15 +766,10 @@ public class ChatServiceImpl implements ChatService {
                 "khai vi", "trang mieng", "sinh nhat", "hop mat", "tiec", "bbq", "nuong", "lau",
                 "gift", "recommend", "suggest", "specialty", "specialties", "souvenir", "snack", "snacks", "coffee", "honey", "tea"
         };
-        // Khớp theo TỪ NGUYÊN VẸN (không khớp chuỗi con): "xin chao" không được coi là "chao" (cháo)
         String padded = " " + norm + " ";
         String lower = " " + msg.toLowerCase(Locale.ROOT) + " ";
         for (String kw : keywords) {
-            if (!containsKeywordWithBoundary(padded, kw)) {
-                continue;
-            }
-            // Từ dễ nhầm sau khi bỏ dấu: chỉ chấp nhận khi người dùng gõ có dấu đúng nghĩa đặc sản
-            // (tỏi/tôi, cá/ca, chè/che, cháo/chao, lẩu/lau, trà/tra)
+            if (!containsKeywordWithBoundary(padded, kw)) continue;
             boolean ambiguous = switch (kw) {
                 case "toi" -> !lower.contains("tỏi");
                 case "ca" -> !lower.contains(" cá ");
@@ -440,25 +777,19 @@ public class ChatServiceImpl implements ChatService {
                 case "lau" -> !lower.contains("lẩu");
                 default -> false;
             };
-            if (!ambiguous) {
-                return true;
-            }
+            if (!ambiguous) return true;
         }
         return false;
     }
 
     private static boolean containsKeywordWithBoundary(String padded, String kw) {
-        if (kw == null || kw.isEmpty()) {
-            return false;
-        }
+        if (kw == null || kw.isEmpty()) return false;
         int idx = padded.indexOf(kw);
         while (idx >= 0) {
             char before = idx > 0 ? padded.charAt(idx - 1) : ' ';
             int afterIdx = idx + kw.length();
             char after = afterIdx < padded.length() ? padded.charAt(afterIdx) : ' ';
-            if (isKeywordDelimiter(before) && isKeywordDelimiter(after)) {
-                return true;
-            }
+            if (isKeywordDelimiter(before) && isKeywordDelimiter(after)) return true;
             idx = padded.indexOf(kw, idx + 1);
         }
         return false;
@@ -468,69 +799,72 @@ public class ChatServiceImpl implements ChatService {
         return Character.isWhitespace(ch) || ch == ',' || ch == '.' || ch == ';' || ch == '!' || ch == '?';
     }
 
-    /** Tin nhắn có chứa SĐT người nhận (bỏ khoảng trắng, dấu chấm, +84): coi là đã xác minh. */
-    private static boolean messageContainsPhone(String msg, String receiverPhone) {
-        if (receiverPhone == null || receiverPhone.isBlank()) {
-            return false;
-        }
-        String wanted = normalizePhone(receiverPhone);
-        if (wanted.length() < 9) {
-            return false;
-        }
-        String digits = NON_PHONE_CHARS.matcher(msg).replaceAll(" ");
-        for (String token : WHITESPACE_PATTERN.split(digits)) {
-            if (!token.isBlank() && normalizePhone(token).equals(wanted)) {
-                return true;
+    private String orderNotVerifiedReply(String code, boolean loggedIn, boolean english) {
+        if (english) {
+            if (loggedIn) {
+                return "I couldn't find order **\"" + code + "\"** in your account. "
+                        + "Please double-check your order code (starting with `VS...`) under **\"My orders\"**. "
+                        + "If this order was placed with another account or without signing in, please reply with the **order code and recipient's phone number** so I can verify it.";
             }
+            return "To protect customer privacy, I need to verify your identity before looking up order **\"" + code + "\"**. "
+                    + "Please **sign in with the account that placed the order**, or reply with the **order code and recipient's phone number** so I can check it.";
         }
-        // Số viết liền kiểu "0912 345 678": gộp các nhóm chữ số liền kề
-        return normalizePhone(NON_PHONE_CHARS.matcher(msg).replaceAll("")).contains(wanted);
-    }
-
-    private static String normalizePhone(String phone) {
-        String d = NON_DIGITS_PATTERN.matcher(phone).replaceAll("");
-        return d.startsWith("84") && d.length() >= 11 ? "0" + d.substring(2) : d;
-    }
-
-    private String orderNotVerifiedReply(String code, boolean loggedIn) {
         if (loggedIn) {
             return "Dạ, mình không tìm thấy đơn hàng mã **\"" + code + "\"** trong tài khoản của bạn. "
                     + "Bạn vui lòng kiểm tra lại mã đơn (bắt đầu bằng `VS...`) ở mục **\"Đơn hàng của tôi\"**. "
-                    + "Nếu đây là đơn bạn đặt bằng tài khoản khác hoặc không đăng nhập, hãy nhắn lại kèm **số điện thoại người nhận** để mình xác minh nhé!";
+                    + "Nếu đây là đơn bạn đặt bằng tài khoản khác hoặc không đăng nhập, hãy nhắn lại **mã đơn kèm số điện thoại người nhận** để mình xác minh nhé!";
         }
         return "Dạ, để bảo vệ thông tin khách hàng, mình cần xác minh trước khi tra cứu đơn **\"" + code + "\"** ạ. "
-                + "Bạn vui lòng **đăng nhập đúng tài khoản đặt hàng**, hoặc nhắn lại mã đơn kèm **số điện thoại người nhận** để mình kiểm tra nhé!";
+                + "Bạn vui lòng **đăng nhập đúng tài khoản đặt hàng**, hoặc nhắn lại **mã đơn kèm số điện thoại người nhận** để mình kiểm tra nhé!";
     }
 
-    private String handleOrderLookup(String msg, User user) {
-        Matcher m = ORDER_CODE_PATTERN.matcher(msg);
-        if (m.find()) {
-            String code = m.group().toUpperCase();
-            Optional<Order> orderOpt = orderRepository.findByCode(code);
+    private String handleOrderLookup(String msg, User user, boolean english) {
+        List<String> candidates = privacyDetector.extractOrderCodeCandidates(msg);
+        if (!candidates.isEmpty()) {
+            String primaryCode = candidates.get(0);
+            Optional<Order> orderOpt = Optional.empty();
+            for (String candidate : candidates) {
+                orderOpt = orderRepository.findByCode(candidate);
+                if (orderOpt.isPresent()) break;
+            }
             if (orderOpt.isPresent()) {
                 Order o = orderOpt.get();
                 if (o.getShop() != null) o.getShop().getName();
                 if (o.getUser() != null) o.getUser().getId();
                 boolean owner = user != null && ((o.getUser() != null && o.getUser().getId().equals(user.getId()))
                         || user.getRole() == Role.ADMIN);
-                // Chỉ chủ đơn (hoặc admin) hoặc người xác minh được SĐT người nhận mới thấy thông tin; còn lại
-                // nhận cùng một câu trả lời với mã không tồn tại để không dò được mã đơn hợp lệ.
-                if (owner || messageContainsPhone(msg, o.getReceiverPhone())) {
+                if (owner || privacyDetector.matchesReceiverPhone(msg, o.getReceiverPhone())) {
                     List<OrderItem> items = orderItemRepository.findByOrderId(o.getId());
-                    return ragEngine.buildPrivacyAwareOrderResponse(o, owner ? user : null, items);
+                    return ragEngine.buildPrivacyAwareOrderResponse(o, owner ? user : null, items, english);
                 }
             }
-            return orderNotVerifiedReply(code, user != null);
+            return orderNotVerifiedReply(primaryCode, user != null, english);
         }
 
         if (user != null) {
             var recentOrders = orderRepository.findByUserIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, 3));
             if (!recentOrders.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
+                if (english) {
+                    sb.append("Hello **").append(user.getFullName()).append("**, I found **")
+                            .append(recentOrders.getContent().size()).append(" recent order(s)** on your account:\n\n");
+                    for (Order o : recentOrders.getContent()) {
+                        String shopName = (o.getShop() != null && o.getShop().getName() != null)
+                                ? o.getShop().getName() : VietSpecialtyRagEngine.MISSING_INFO_EN;
+                        sb.append("● Order **#").append(o.getCode()).append("** (").append(shopName).append(") — Status: **")
+                                .append(ragEngine.formatOrderStatus(o.getStatus(), true)).append("** | Total: **")
+                                .append(MoneyUtils.formatVnd(o.getTotalAmount())).append("**\n");
+                    }
+                    sb.append("\nPlease send a specific order code (for example `#").append(recentOrders.getContent().get(0).getCode())
+                            .append("`) if you'd like the full item breakdown.");
+                    return sb.toString();
+                }
+
                 sb.append("Dạ chào **").append(user.getFullName()).append("**, mình tìm thấy **")
                         .append(recentOrders.getContent().size()).append(" đơn hàng gần nhất** trên tài khoản của bạn:\n\n");
                 for (Order o : recentOrders.getContent()) {
-                    String shopName = o.getShop() != null ? o.getShop().getName() : "Gian hàng HTX";
+                    String shopName = (o.getShop() != null && o.getShop().getName() != null)
+                            ? o.getShop().getName() : VietSpecialtyRagEngine.MISSING_INFO_VI;
                     sb.append("● Mã đơn **#").append(o.getCode()).append("** (").append(shopName).append(") — Trạng thái: **")
                             .append(o.getStatus().getDescription()).append("** | Tổng thanh toán: **")
                             .append(MoneyUtils.formatVnd(o.getTotalAmount())).append("**\n");
@@ -541,6 +875,9 @@ public class ChatServiceImpl implements ChatService {
             }
         }
 
+        if (english) {
+            return "To look up your order status and items, please send your **order code** (starting with `VS...`, e.g., `VS261111ABCDE`) or sign in to your account.";
+        }
         return "Dạ, để mình tra cứu chính xác hành trình kiện hàng và danh sách đặc sản đã đặt, bạn vui lòng nhắn cho mình **mã đơn hàng** (bắt đầu bằng `VS...`, ví dụ: `VS261111ABCDE`) hoặc đăng nhập vào tài khoản mua hàng nhé!";
     }
 
@@ -562,7 +899,6 @@ public class ChatServiceImpl implements ChatService {
             return "Dạ không có gì ạ! Rất hân hạnh được đồng hành cùng bạn khám phá đặc sản 3 miền trên **VietSpecialty**. Chúc bạn và gia đình có những bữa thưởng thức ẩm thực quê hương thật ấm cúng nhé! 🌾";
         }
 
-        // Khi khách gõ ký tự ngắn như "..", "?", "alo" -> trả lời ngắn gọn, thân thiện, tự nhiên
         if (norm.isBlank() || norm.length() <= 3 || norm.equals("alo")) {
             if (!activeContextProducts.isEmpty()) {
                 Product p = activeContextProducts.get(0);
@@ -570,7 +906,7 @@ public class ChatServiceImpl implements ChatService {
                 return "Dạ mình vẫn đang ở đây để hỗ trợ bạn ạ! 😊 Bạn có muốn hỏi thêm về món **" + p.getName() + "** (**" +
                         MoneyUtils.formatVnd(p.getPrice()) + "**) hay muốn mình gợi ý thêm đặc sản vùng miền nào khác không?";
             }
-            return "Dạ chào bạn! Mình là Trợ lý AI của **VietSpecialty** đây ạ 😊. Bạn đang muốn tìm đặc sản bồi bổ sức khỏe, món ăn kèm mâm cơm gia đình, mồi nhắm hay quà biếu OCOP để mình tư vấn ngay nhé?";
+            return "Dạ chào bạn! Mình là Trợ lý AI của **VietSpecialty** đây ạ 😊. Bạn đang muốn tìm đặc sản bồi bổ sức khỏe, món ăn kèm mâm cơm gia đình, mồi nhắm hay quà biếu để mình tư vấn ngay nhé?";
         }
 
         List<Product> featured = allProducts.stream()
@@ -579,16 +915,48 @@ public class ChatServiceImpl implements ChatService {
                 .toList();
         outSuggestedProducts.addAll(featured);
 
+        long ocopCount = allProducts.stream().filter(p -> p.getOcopRating() != null).count();
         StringBuilder sb = new StringBuilder();
         sb.append("Dạ xin chào bạn! Mình là **Trợ lý AI Tư vấn Ẩm thực & Đặc sản Vùng miền của sàn VietSpecialty** 🌾.\n\n")
                 .append("Hiện tại trên sàn đang quy tụ **").append(allProducts.size())
-                .append(" đặc sản OCOP 3-5 sao** chính gốc từ các Hợp tác xã Bắc - Trung - Nam, kèm **")
-                .append(activeVouchers.size()).append(" mã Voucher ưu đãi** đang mở (nổi bật như mã **`VIETSPECIALTY`** giảm 50.000₫, **`FREESHIP30`** hỗ trợ 30.000₫ phí ship).\n\n")
-                .append("Mình có thể hỗ trợ bạn ngay:\n")
+                .append(" đặc sản vùng miền** chính gốc từ các Hợp tác xã Bắc - Trung - Nam");
+        if (ocopCount > 0) {
+            sb.append(" (trong đó có **").append(ocopCount).append(" sản phẩm đạt chứng nhận OCOP**)");
+        }
+        if (activeVouchers != null && !activeVouchers.isEmpty()) {
+            String highlights = activeVouchers.stream()
+                    .limit(2)
+                    .map(v -> "mã **`" + v.getCode() + "`** (" + ragEngine.formatVoucherBenefit(v) + ")")
+                    .collect(Collectors.joining(", "));
+            sb.append(", kèm **").append(activeVouchers.size())
+                    .append(" mã Voucher ưu đãi** đang mở (nổi bật như ").append(highlights).append(").\n\n");
+        } else {
+            sb.append(".\n\n");
+        }
+        sb.append("Mình có thể hỗ trợ bạn ngay:\n")
                 .append("● **Tư vấn chọn đặc sản** theo ngân sách (*dưới 300k, 400k, 500k*), theo dịp (*mồi nhắm uống bia, quà biếu sếp/phụ huynh, mâm cơm gia đình*).\n")
                 .append("● **Giải đáp sâu từng món:** cách bảo quản, hạn sử dụng, trọng lượng, câu chuyện làng nghề và tính nhẩm tổng tiền + phí ship.\n")
                 .append("● **Tra cứu đơn hàng** theo mã đơn `VS...`.\n\n")
                 .append("Hôm nay bạn đang muốn tìm thức quà đặc sản của vùng đất nào ạ?");
         return sb.toString();
     }
+
+    private record PendingOrderVerification(String orderCode, boolean english) {}
+
+    private record PreparedTurn(
+            String chatKey,
+            ChatIntent intent,
+            String groundedReply,
+            boolean english,
+            boolean alreadyEnglish,
+            boolean shouldCallLlm,
+            String messageForLlm,
+            String systemPrompt,
+            List<Map<String, String>> historyTurnsForLlm,
+            String structuredFactsForLlm,
+            List<Product> allActiveProducts,
+            List<Product> activeContextProducts,
+            List<Product> suggestedEntityProducts,
+            List<Voucher> activeVouchers
+    ) {}
 }

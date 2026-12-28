@@ -36,7 +36,7 @@ public interface VoucherRepository extends JpaRepository<Voucher, Long> {
 
     List<Voucher> findByScopeAndIsActiveTrue(VoucherScope scope);
 
-    @Query("SELECT v FROM Voucher v LEFT JOIN FETCH v.shop WHERE v.isActive = true AND (v.endAt IS NULL OR v.endAt > :now) AND (v.usageLimit IS NULL OR v.usedCount < v.usageLimit)")
+    @Query("SELECT v FROM Voucher v LEFT JOIN FETCH v.shop WHERE v.isActive = true AND (v.startAt IS NULL OR v.startAt <= :now) AND (v.endAt IS NULL OR v.endAt > :now) AND (v.usageLimit IS NULL OR v.usedCount < v.usageLimit)")
     List<Voucher> findAllActiveWithShop(@Param("now") LocalDateTime now);
 
     @Modifying

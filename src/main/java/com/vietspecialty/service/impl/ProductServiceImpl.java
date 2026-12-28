@@ -249,7 +249,8 @@ public class ProductServiceImpl implements ProductService {
                 .originDetail(req.originDetail().trim())
                 .shelfLife(req.shelfLife() != null ? req.shelfLife().trim() : null)
                 .storageInstructions(req.storageInstructions() != null ? req.storageInstructions().trim() : null)
-                .ocopRating(req.ocopRating())
+                // Gian hàng không được tự gắn sao OCOP khi tạo sản phẩm
+                .ocopRating(null)
                 .soldCount(0)
                 .avgRating(new BigDecimal("5.00"))
                 .reviewCount(0)
@@ -300,7 +301,7 @@ public class ProductServiceImpl implements ProductService {
         product.setOriginDetail(req.originDetail().trim());
         product.setShelfLife(req.shelfLife() != null ? req.shelfLife().trim() : null);
         product.setStorageInstructions(req.storageInstructions() != null ? req.storageInstructions().trim() : null);
-        product.setOcopRating(req.ocopRating());
+        // Giữ nguyên hạng sao OCOP hiện có trong CSDL, bỏ qua mọi giá trị gửi từ phía người bán
         product.setProvince(province);
         product.setCategory(category);
 

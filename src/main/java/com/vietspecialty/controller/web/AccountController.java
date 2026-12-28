@@ -162,6 +162,9 @@ public class AccountController {
         if (!model.containsAttribute("addressRequest")) {
             model.addAttribute("addressRequest", new AddressRequest("", "", null, "", "", false));
         }
+        if (!model.containsAttribute("openAddModal")) {
+            model.addAttribute("openAddModal", false);
+        }
         return "account/addresses";
     }
 
@@ -176,6 +179,7 @@ public class AccountController {
         if (bindingResult.hasErrors()) {
             model.addAttribute("addresses", addressService.getUserAddresses(userId));
             model.addAttribute("provinces", provinceRepository.findAllByOrderByNameAsc());
+            model.addAttribute("openAddModal", true);
             return "account/addresses";
         }
 
@@ -183,6 +187,13 @@ public class AccountController {
             addressService.createAddress(userId, request);
             redirectAttributes.addFlashAttribute("successMessage", "Thêm địa chỉ giao hàng thành công");
         } catch (BusinessException ex) {
+            if (request.provinceId() != null && !provinceRepository.existsById(request.provinceId())) {
+                bindingResult.rejectValue("provinceId", "error.provinceId", ex.getMessage());
+                model.addAttribute("addresses", addressService.getUserAddresses(userId));
+                model.addAttribute("provinces", provinceRepository.findAllByOrderByNameAsc());
+                model.addAttribute("openAddModal", true);
+                return "account/addresses";
+            }
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
         }
         return "redirect:/account/addresses";

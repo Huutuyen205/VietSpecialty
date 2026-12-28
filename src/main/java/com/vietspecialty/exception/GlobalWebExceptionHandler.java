@@ -1,7 +1,9 @@
 package com.vietspecialty.exception;
 
+import com.vietspecialty.service.WishlistService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -21,6 +23,17 @@ import org.springframework.web.servlet.view.RedirectView;
 @Order(Ordered.LOWEST_PRECEDENCE)
 @ControllerAdvice(annotations = Controller.class)
 public class GlobalWebExceptionHandler {
+
+    private final WishlistService wishlistService;
+
+    public GlobalWebExceptionHandler() {
+        this.wishlistService = null;
+    }
+
+    @Autowired
+    public GlobalWebExceptionHandler(WishlistService wishlistService) {
+        this.wishlistService = wishlistService;
+    }
 
     /**
      * Lỗi nghiệp vụ: trả đúng mã HTTP của {@link ErrorCode} và đúng trang
@@ -44,6 +57,9 @@ public class GlobalWebExceptionHandler {
         mav.addObject("errorCode", ex.getErrorCode().getCode());
         mav.addObject("errorMessage", ex.getMessage());
         mav.addObject("requestUri", request.getRequestURI());
+        if (wishlistService != null) {
+            wishlistService.applyModelAttributes(mav::addObject, request, null);
+        }
         return mav;
     }
 

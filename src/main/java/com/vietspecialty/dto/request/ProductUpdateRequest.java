@@ -39,8 +39,6 @@ public record ProductUpdateRequest(
 
         String storageInstructions,
 
-        @Min(value = 3, message = "Hạng OCOP từ 3 đến 5 sao")
-        @Max(value = 5, message = "Hạng OCOP từ 3 đến 5 sao")
         Integer ocopRating,
 
         @NotNull(message = "Vui lòng chọn Tỉnh/Thành phố xuất xứ")

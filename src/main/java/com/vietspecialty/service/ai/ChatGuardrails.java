@@ -7,6 +7,7 @@ import com.vietspecialty.util.MoneyUtils;
 import com.vietspecialty.util.VietnameseTextUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
@@ -19,11 +20,22 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class ChatGuardrails {
 
     private final VietSpecialtyRagEngine ragEngine;
     private final ChatCommerceTools tools;
+    private final ChatPrivacyDetector privacyDetector;
+
+    @Autowired
+    public ChatGuardrails(VietSpecialtyRagEngine ragEngine, ChatCommerceTools tools, ChatPrivacyDetector privacyDetector) {
+        this.ragEngine = ragEngine;
+        this.tools = tools;
+        this.privacyDetector = privacyDetector;
+    }
+
+    public ChatGuardrails(VietSpecialtyRagEngine ragEngine, ChatCommerceTools tools) {
+        this(ragEngine, tools, new ChatPrivacyDetector());
+    }
 
     /** Kết quả của guard: nội dung trả lời, ý định và danh sách sản phẩm gợi ý (có thể rỗng). */
     public record Result(String reply, ChatIntent intent, List<Product> products, boolean english) {
@@ -70,7 +82,7 @@ public class ChatGuardrails {
                     ChatIntent.OTHER));
         }
         if (wantsEnglish(message)) {
-            Optional<Result> en = englishAnswer(norm, activeVouchers);
+            Optional<Result> en = englishAnswer(message, norm, activeVouchers);
             if (en.isPresent()) {
                 return en;
             }
@@ -202,7 +214,7 @@ public class ChatGuardrails {
             if (core.isEmpty() || known * 2 >= core.size() || core.stream().anyMatch(SALE_EXCEPTIONS::contains)) {
                 continue;
             }
-            return Optional.of(Result.of("Dạ, VietSpecialty **không bán \"" + shown + "\"** ạ. Sàn chỉ bán đặc sản vùng miền đạt chuẩn OCOP "
+            return Optional.of(Result.of("Dạ, VietSpecialty **không bán \"" + shown + "\"** ạ. Sàn chỉ bán đặc sản vùng miền chính gốc "
                     + "như trà, bánh kẹo, mắm và gia vị, hải sản khô, thịt chế biến, mật ong, rượu. "
                     + "Bạn cần món đặc sản nào thì cứ nhắn mình nhé.", ChatIntent.PRODUCT_ADVICE));
         }
@@ -216,9 +228,9 @@ public class ChatGuardrails {
         if (!(norm.contains("huy don") || norm.contains("huy hang") || norm.contains("huy dat") || norm.contains("huy luon"))) {
             return Optional.empty();
         }
-        return Optional.of(Result.of("🧾 **Về việc hủy đơn:** mình không thể hủy đơn thay bạn qua chat. Bạn vào **Tài khoản → Đơn hàng của tôi**, "
-                + "mở đơn cần hủy và bấm **Hủy đơn** khi đơn còn ở trạng thái *chờ thanh toán* hoặc *chờ xác nhận*. "
-                + "Đơn đã được người bán xác nhận hoặc đang giao thì không hủy trực tiếp được.", ChatIntent.POLICY));
+        return Optional.of(Result.of("🧾 **Về việc hủy đơn:** mình không thể hủy đơn thay bạn qua chat. Bạn vào **Tài khoản → Đơn mua của tôi** (trang **Đơn hàng của tôi**), "
+                + "bấm **Chi tiết đơn hàng** ở đơn cần hủy rồi bấm **Hủy đơn hàng** → chọn lý do và bấm **Xác nhận hủy** khi đơn còn ở trạng thái *Chờ thanh toán* hoặc *Chờ xác nhận*. "
+                + "Đơn đã chuyển sang *Đang chuẩn bị hàng* hoặc *Đang giao hàng* thì không hủy trực tiếp trên web được.", ChatIntent.POLICY));
     }
 
     /** Gộp câu trả lời cho TỪNG ý khi tin nhắn có nhiều yêu cầu (mã giả, hủy đơn, hoàn tiền quá hạn). */
@@ -238,8 +250,45 @@ public class ChatGuardrails {
 
     // ------------------------------------------------------------------ Tiếng Anh: trả lời đúng câu hỏi
 
-    /** Câu hỏi tiếng Anh về phí ship / đổi trả / mã giảm giá / thanh toán: trả lời đúng ý bằng số liệu cấu hình thật. */
-    Optional<Result> englishAnswer(String norm, List<Voucher> activeVouchers) {
+    private boolean isEnglishOrderTrackingIntent(String norm) {
+        String padded = " " + norm + " ";
+        return padded.contains(" track order ") || padded.contains(" track my order ")
+                || padded.contains(" check order ") || padded.contains(" check my order ")
+                || padded.contains(" order status ") || padded.contains(" look up order ")
+                || padded.contains(" lookup order ") || padded.contains(" order lookup ")
+                || padded.contains(" tracking number ") || padded.contains(" track package ")
+                || padded.contains(" track parcel ") || padded.contains(" where is my order ")
+                || padded.contains(" where is my package ") || padded.contains(" where is my parcel ")
+                || padded.contains(" my package ") || padded.contains(" my parcel ");
+    }
+
+    private boolean asksEnglishPolicyTopic(String norm) {
+        String padded = " " + norm + " ";
+        return padded.contains(" fee ") || padded.contains(" cost ") || padded.contains(" how much ")
+                || padded.contains(" how long ") || padded.contains(" policy ") || padded.contains(" free shipping ")
+                || padded.contains(" freeship ") || padded.contains(" refund ") || padded.contains(" return ")
+                || padded.contains(" exchange ") || padded.contains(" voucher ") || padded.contains(" vouchers ")
+                || padded.contains(" discount ") || padded.contains(" coupon ") || padded.contains(" promo ")
+                || padded.contains(" payment ") || padded.contains(" pay ") || padded.contains(" cod ")
+                || padded.contains(" vnpay ");
+    }
+
+    /** Câu hỏi tiếng Anh về phí ship / đổi trả / mã giảm giá / thanh toán / đổi địa chỉ đơn hàng. */
+    Optional<Result> englishAnswer(String original, String norm, List<Voucher> activeVouchers) {
+        // Chỉ nhường cho ORDER_LOOKUP khi có mã đơn/vận đơn thật (có chữ số) hoặc hỏi theo dõi kiện hàng mà KHÔNG hỏi chính sách
+        if (privacyDetector.containsOrderOrTrackingCode(original)) {
+            return Optional.empty();
+        }
+        if ((norm.contains("change") || norm.contains("edit") || norm.contains("update"))
+                && norm.contains("address") && norm.contains("order")) {
+            return Optional.of(new Result(
+                    "I cannot change the shipping address of an order directly via chat. If your order is still *pending payment* or *pending confirmation*, "
+                            + "you can cancel it under **My orders** and place a new order with the updated address; otherwise please contact the shop or support using the contact details in the footer.",
+                    ChatIntent.POLICY, List.of(), true));
+        }
+        if (isEnglishOrderTrackingIntent(norm) && !asksEnglishPolicyTopic(norm)) {
+            return Optional.empty();
+        }
         var sh = ragEngine.shippingPolicy();
         boolean ship = norm.contains("shipping") || norm.contains("delivery") || norm.contains("deliver") || norm.contains("ship ");
         boolean refund = norm.contains("refund") || norm.contains("return") || norm.contains("exchange");
@@ -257,8 +306,9 @@ public class ChatGuardrails {
                     .append("Delivery usually takes 1-2 days within the same province and 2-4 days nationwide.\n\n");
         }
         if (refund) {
-            sb.append("**Returns & refunds:** you can ask for an exchange or refund within **48 hours** of receiving the order if the item is damaged, moldy or not as described. ")
-                    .append("Go to *My orders* → open the order → *Request refund* and give a reason; the admin team reviews it.\n\n");
+            sb.append("**Returns & refunds:** refund requests are reviewed under our **48 hours** post-delivery policy if an item arrives damaged, moldy or not as described ")
+                    .append("(available once per paid order that is delivered or cancelled; automated item replacement is not built into the site). ")
+                    .append("Go to *My orders* → *Order details* → *Request refund*, enter a reason (5-500 characters) and confirm so the admin team can review it.\n\n");
         }
         if (voucher) {
             if (activeVouchers == null || activeVouchers.isEmpty()) {
@@ -279,13 +329,16 @@ public class ChatGuardrails {
             "(?iu)(?:mã|ma|code|voucher)\\s+(?:giảm giá\\s+|giam gia\\s+|ưu đãi\\s+|uu dai\\s+)?([A-Za-z0-9_-]{5,30})");
     private static final Set<String> NOT_VOUCHER_CODES = Set.of(
             "VNPAY", "OCOP", "VOUCHER", "COD", "QR", "ATM", "FREESHIP", "VIETSPECIALTY_AI");
-    private static final Pattern ORDER_CODE = Pattern.compile("(?i)^(VS|VSG|ORD)[0-9A-Z-]{4,20}$");
+    private static final Pattern ORDER_CODE = Pattern.compile("(?i)^(VSG|VS|ORD)(?=[A-Z0-9-]*\\d)[0-9A-Z-]{4,20}$");
 
     /**
      * Khách nhắc tới mã giảm giá không có trong danh sách đang hoạt động (ví dụ mã giả "SIEUSALE90"):
      * nói rõ mã không tồn tại, không "xác nhận" hộ; nếu kèm yêu cầu hủy đơn thì hướng dẫn cách hủy đúng.
      */
     Optional<Result> unknownVoucherCode(String original, String norm, List<Voucher> activeVouchers) {
+        if (privacyDetector.containsOrderOrTrackingCode(original)) {
+            return Optional.empty();
+        }
         boolean voucherContext = norm.contains("ma ") || norm.contains("voucher") || norm.contains("code")
                 || norm.contains("giam gia") || norm.contains("khuyen mai") || norm.contains("ap dung")
                 || norm.contains("xac nhan");
@@ -415,11 +468,17 @@ public class ChatGuardrails {
     private static final List<String> ENGLISH_REQUESTS = List.of(
             "in english", "answer in english", "reply in english", "respond in english", "speak english", "english please",
             "tieng anh", "bang tieng anh", "noi tieng anh", "tra loi tieng anh");
-    /** Từ chức năng tiếng Anh không trùng với tiếng Việt không dấu. */
+    /** Từ chức năng tiếng Anh không trùng với tiếng Việt không dấu (không đưa 'can'/'do'/'me' dễ đụng 'cần'/'đồ'/'mẹ'). */
     private static final Set<String> ENGLISH_WORDS = Set.of(
-            "the", "is", "are", "you", "have", "what", "how", "much", "please", "want", "can", "could", "would",
+            "the", "is", "are", "you", "have", "what", "how", "much", "please", "want", "could", "would",
             "any", "with", "for", "english", "gift", "recommend", "suggest", "price", "buy", "tea", "coffee",
-            "shipping", "order", "under", "below", "which", "where", "do", "does", "your", "my", "best");
+            "shipping", "order", "orders", "ordering", "ordered", "under", "below", "which", "where", "does", "your", "my", "best",
+            "check", "track", "tracking", "status", "lookup", "package", "parcel", "phone", "delivery", "refund", "return", "payment",
+            "voucher", "vouchers", "discount", "coupon", "weight", "storage", "shelf", "life", "origin", "details", "about", "tell");
+    private static final Set<String> VIETNAMESE_PLAIN_WORDS = Set.of(
+            "minh", "khong", "duoc", "giup", "gia", "tra", "mua", "bieu", "don", "hang", "bao", "nhieu",
+            "cho", "voi", "cua", "nhe", "nha", "mon", "san", "pham", "nguoi", "tieu", "duong", "thit", "banh", "keo",
+            "oi", "shop", "ban", "em", "anh", "chi", "gui", "giao", "ship");
 
     /** Người dùng yêu cầu trả lời bằng tiếng Anh, hoặc viết hẳn bằng tiếng Anh. */
     public boolean wantsEnglish(String message) {
@@ -435,8 +494,13 @@ public class ChatGuardrails {
         if (hasVietnameseAccents) {
             return false;
         }
-        long hits = Arrays.stream(norm.split(" ")).filter(ENGLISH_WORDS::contains).distinct().count();
-        return hits >= 2;
+        String[] tokens = norm.split(" ");
+        long viHits = Arrays.stream(tokens).filter(VIETNAMESE_PLAIN_WORDS::contains).distinct().count();
+        long enHits = Arrays.stream(tokens).filter(ENGLISH_WORDS::contains).distinct().count();
+        if (viHits >= 2 && enHits <= viHits) {
+            return false;
+        }
+        return enHits >= 2;
     }
 
     /**
@@ -444,13 +508,23 @@ public class ChatGuardrails {
      * Với nội dung chưa có bản tiếng Anh (chính sách, đơn hàng...), nói rõ điều đó và kèm bản tiếng Việt.
      */
     public String englishFallback(ChatIntent intent, String vietnameseReply, List<Product> products) {
+        return englishFallback(intent, null, vietnameseReply, products);
+    }
+
+    public String englishFallback(ChatIntent intent, String userMessage, String vietnameseReply, List<Product> products) {
+        if (userMessage != null && products != null && !products.isEmpty() && isEnglishAttributeQuestion(userMessage)) {
+            return formatEnglishProductAttributes(products.get(0));
+        }
         StringBuilder sb = new StringBuilder();
         if (products != null && !products.isEmpty()) {
             sb.append("Sure! Here are some specialties currently available on **VietSpecialty**:\n\n");
             for (Product p : products) {
                 sb.append("● **").append(p.getName()).append("** — ")
-                        .append(MoneyUtils.formatVnd(p.getPrice())).append(" / ").append(p.getUnit());
-                if (p.getProvince() != null) {
+                        .append(MoneyUtils.formatVnd(p.getPrice()));
+                if (p.getUnit() != null && !p.getUnit().isBlank()) {
+                    sb.append(" / ").append(p.getUnit());
+                }
+                if (p.getProvince() != null && p.getProvince().getName() != null) {
                     sb.append(" (").append(p.getProvince().getName()).append(")");
                 }
                 if (p.getOcopRating() != null) {
@@ -467,6 +541,40 @@ public class ChatGuardrails {
         }
         return "I can recommend specialties in English. For this topic my detailed answer is currently available in Vietnamese only:\n\n"
                 + vietnameseReply;
+    }
+
+    private boolean isEnglishAttributeQuestion(String message) {
+        String norm = VietnameseTextUtils.normalizeSearchText(message);
+        return norm.contains("weight") || norm.contains("gram") || norm.contains("shelf life")
+                || norm.contains("expir") || norm.contains("storage")
+                || norm.contains("how to store") || norm.contains("how should i store")
+                || norm.contains("store it") || norm.contains("store this")
+                || norm.contains("origin") || norm.contains("ocop") || norm.contains("details")
+                || norm.contains("info about");
+    }
+
+    private String formatEnglishProductAttributes(Product p) {
+        String missing = VietSpecialtyRagEngine.MISSING_INFO_EN;
+        String weight = p.getWeightGram() != null ? (p.getWeightGram() + "g") : missing;
+        String ocop = p.getOcopRating() != null ? (p.getOcopRating() + " stars") : missing;
+        String shelfLife = (p.getShelfLife() != null && !p.getShelfLife().isBlank()) ? p.getShelfLife() : missing;
+        String storage = (p.getStorageInstructions() != null && !p.getStorageInstructions().isBlank())
+                ? p.getStorageInstructions() : missing;
+        String origin = (p.getOriginDetail() != null && !p.getOriginDetail().isBlank()) ? p.getOriginDetail() : missing;
+        String province = (p.getProvince() != null && p.getProvince().getName() != null && !p.getProvince().getName().isBlank())
+                ? p.getProvince().getName() : missing;
+        String shop = (p.getShop() != null && p.getShop().getName() != null && !p.getShop().getName().isBlank())
+                ? p.getShop().getName() : missing;
+
+        return "Here are the details on file for **" + p.getName() + "** ("
+                + MoneyUtils.formatVnd(p.getPrice())
+                + (p.getUnit() != null && !p.getUnit().isBlank() ? " / " + p.getUnit() : "") + "):\n\n"
+                + "● **Weight:** " + weight + "\n"
+                + "● **OCOP rating:** " + ocop + "\n"
+                + "● **Shelf life:** " + shelfLife + "\n"
+                + "● **Storage instructions:** " + storage + "\n"
+                + "● **Origin:** " + origin + " (Province: " + province + ")\n"
+                + "● **Shop:** " + shop;
     }
 
     /** Từ kết thúc một cụm loại trừ (bắt đầu phần giá/ngân sách hoặc mệnh đề khác). */
@@ -730,7 +838,7 @@ public class ChatGuardrails {
             }
             List<Product> alternatives = related.stream().limit(3).toList();
             StringBuilder sb = new StringBuilder();
-            sb.append("Dạ, hiện **VietSpecialty không bán \"").append(shown).append("\"** ạ — sàn chỉ có đặc sản đóng gói/chế biến đạt chuẩn OCOP, ")
+            sb.append("Dạ, hiện **VietSpecialty không bán \"").append(shown).append("\"** ạ — sàn chỉ có đặc sản vùng miền đóng gói/chế biến, ")
                     .append("không bán hàng tươi nguyên trái.");
             if (!alternatives.isEmpty()) {
                 sb.append("\n\nNếu bạn thích hương vị tương tự, đây là sản phẩm **chế biến** đang có trên sàn (không phải hàng tươi):\n");
@@ -776,17 +884,17 @@ public class ChatGuardrails {
         String elapsedLabel = n + " " + (unit.equals("gio") ? "giờ" : unit.equals("tuan") ? "tuần" : "ngày");
         StringBuilder sb = new StringBuilder();
         if (hours > REFUND_WINDOW_HOURS) {
-            sb.append("Dạ, theo chính sách hiện hành của VietSpecialty, đổi trả/hoàn tiền được áp dụng trong **48 giờ** kể từ khi nhận hàng. ")
+            sb.append("Dạ, theo chính sách hiện hành của VietSpecialty, yêu cầu hoàn tiền được ưu tiên tiếp nhận trong **48 giờ** kể từ khi nhận hàng. ")
                     .append("Bạn đã nhận hàng **").append(elapsedLabel).append("** nên **đã quá thời hạn**, vì vậy mình **không thể cam kết được hoàn tiền** ạ.\n\n")
-                    .append("Bạn vẫn có thể thử các bước sau:\n")
-                    .append("1. Vào **Đơn hàng của tôi** → mở đơn; nếu đơn đã thanh toán sẽ có nút **Yêu cầu hoàn tiền**, ban quản trị sẽ xem xét và quyết định.\n")
-                    .append("2. Chụp ảnh sản phẩm, hạn sử dụng, tình trạng hư hỏng/ẩm mốc để làm bằng chứng và liên hệ hỗ trợ qua thông tin ở chân trang.\n")
+                    .append("Bạn vẫn có thể thử các bước thực tế trên hệ thống:\n")
+                    .append("1. Vào **Đơn mua của tôi** (trang **Đơn hàng của tôi**) → bấm **Chi tiết đơn hàng**; nếu đơn đã thanh toán và đã giao sẽ có nút **Yêu cầu hoàn tiền** (nhập lý do 5–500 ký tự rồi bấm **Xác nhận gửi yêu cầu**), Ban quản trị sẽ xem xét và quyết định.\n")
+                    .append("2. Chụp giữ ảnh sản phẩm, hạn sử dụng, tình trạng hư hỏng/ẩm mốc và liên hệ hỗ trợ qua thông tin ở chân trang nếu cần đối chiếu hoặc trao đổi đổi hàng.\n")
                     .append("3. Với thực phẩm đã có dấu hiệu mốc, bạn **không nên sử dụng** để đảm bảo an toàn.");
         } else {
-            sb.append("Dạ, chính sách của VietSpecialty cho phép đổi trả/hoàn tiền trong **48 giờ** kể từ khi nhận hàng, ")
+            sb.append("Dạ, chính sách của VietSpecialty tiếp nhận yêu cầu hoàn tiền trong **48 giờ** kể từ khi nhận hàng, ")
                     .append("bạn mới nhận **").append(elapsedLabel).append("** nên **vẫn còn trong thời hạn** ạ.\n\n")
-                    .append("Bạn vào **Đơn hàng của tôi** → mở đơn đã giao → bấm **Yêu cầu hoàn tiền** (hiển thị với đơn đã thanh toán). ")
-                    .append("Nên chụp ảnh sản phẩm và tình trạng hư hỏng để ban quản trị duyệt nhanh hơn.");
+                    .append("Bạn vào **Đơn mua của tôi** (trang **Đơn hàng của tôi**) → bấm **Chi tiết đơn hàng** ở đơn đã giao → bấm **Yêu cầu hoàn tiền** (hiển thị với đơn đã thanh toán, gửi 1 lần với lý do 5–500 ký tự) → bấm **Xác nhận gửi yêu cầu** để Ban quản trị xét duyệt. ")
+                    .append("Bạn nên lưu lại ảnh chụp tình trạng sản phẩm để đối chiếu khi cần.");
         }
         return Optional.of(Result.of(sb.toString(), ChatIntent.POLICY));
     }

@@ -38,8 +38,7 @@
                     <span>Khám phá thêm</span>
                 </a>
                 <form th:if="${wishlistProducts != null and !wishlistProducts.isEmpty()}"
-                      th:action="@{/wishlist/clear}" method="POST"
-                      onsubmit="localStorage.removeItem('vs_wishlist_ids');">
+                      th:action="@{/wishlist/clear}" method="POST">
                     <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
                     <button type="submit" class="btn btn-ghost py-2 px-3 text-xs text-danger hover:bg-red-50 font-semibold flex items-center gap-1">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -80,22 +79,6 @@
 
 </div>
 
-<th:block id="wishlistJs">
-<script>
-    document.addEventListener('DOMContentLoaded', () => {
-        try {
-            const url = new URL(window.location.href);
-            if (!url.searchParams.has('ids')) {
-                const stored = JSON.parse(localStorage.getItem('vs_wishlist_ids') || '[]');
-                const currentCount = [[${wishlistProducts != null ? wishlistProducts.size() : 0}]];
-                if (stored.length > 0 && currentCount === 0) {
-                    url.searchParams.set('ids', stored.join(','));
-                    window.location.replace(url.toString());
-                }
-            }
-        } catch(e) {}
-    });
-</script>
-</th:block>
+<th:block id="wishlistJs"></th:block>
 
 </html>

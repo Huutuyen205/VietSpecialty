@@ -47,6 +47,23 @@ spring:
       http-only: true
       same-site: lax
 
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
 server:
   port: 8080
   compression:
@@ -93,14 +110,18 @@ app:
 
   password-reset:
     token-ttl-minutes: 30
+    code-ttl-minutes: 10
+    code-max-attempts: 5
     max-requests-per-hour: 3
+    max-code-attempts-per-ip-per-hour: 20
+    from-name: ${MAIL_FROM_NAME:VietSpecialty}
     log-links: ${PASSWORD_RESET_LOG_LINKS:false}
 
   ai:
     provider: gemini
     gemini:
       api-key: ${GEMINI_API_KEY:}
-      model: ${GEMINI_MODEL:gemini-1.5-flash}
+      model: ${GEMINI_MODEL:gemini-3.8-flash}
       timeout-seconds: 20
     chat:
       max-length: 500

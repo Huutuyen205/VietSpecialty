@@ -14,6 +14,14 @@ public interface WishlistRepository extends JpaRepository<Wishlist, Long> {
     @Query("SELECT w.product.id FROM Wishlist w WHERE w.user.id = :userId ORDER BY w.createdAt DESC")
     List<Long> findProductIdsByUserId(@Param("userId") Long userId);
 
+    @Query("""
+        SELECT w.product.id FROM Wishlist w
+        WHERE w.user.id = :userId
+          AND w.product.status = com.vietspecialty.domain.enums.ProductStatus.ACTIVE
+        ORDER BY w.createdAt DESC
+        """)
+    List<Long> findActiveProductIdsByUserId(@Param("userId") Long userId);
+
     boolean existsByUserIdAndProductId(Long userId, Long productId);
 
     void deleteByUserIdAndProductId(Long userId, Long productId);

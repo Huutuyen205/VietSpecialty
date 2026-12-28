@@ -11,12 +11,14 @@ import com.vietspecialty.repository.UserRepository;
 import com.vietspecialty.security.SessionInvalidator;
 import com.vietspecialty.service.mail.LoggingPasswordResetMailer;
 import com.vietspecialty.service.mail.PasswordResetMailer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -25,24 +27,27 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 /**
- * Quên mật khẩu bằng email.
- * - Token ngẫu nhiên 256 bit, dùng một lần, có hạn; chỉ lưu SHA-256 trong CSDL.
- * - Yêu cầu luôn cho cùng một kết quả dù email có tồn tại hay không (không dò được email); email gửi bất đồng bộ
- *   để thời gian phản hồi không lộ email tồn tại.
- * - Giới hạn số lần yêu cầu mỗi giờ cho mỗi tài khoản; cấp token mới thì vô hiệu token cũ.
- * - Đặt lại thành công: đổi mật khẩu, vô hiệu mọi token, hủy mọi phiên đăng nhập đang có của tài khoản.
+ * Quên mật khẩu bằng email (gồm cả liên kết 256 bit và mã xác nhận 6 chữ số trên cùng một dòng token).
+ * - Token liên kết lưu SHA-256 (hiệu lực 30 phút); mã 6 chữ số lưu BCrypt qua PasswordEncoder (hiệu lực 10 phút).
+ * - Dùng một trong hai sẽ vô hiệu cả hai; yêu cầu mới vô hiệu các mã/liên kết cũ.
+ * - Mã 6 số cho phép tối đa 5 lần nhập sai (commit bộ đếm kể cả khi ném lỗi, có khóa dòng chống đua song song);
+ *   hết 5 lần mã bị vô hiệu nhưng liên kết vẫn còn dùng được.
+ * - Số phép tính PasswordEncoder không đổi giữa các nhánh để tránh rò rỉ thời gian.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PasswordResetService {
 
     public static final String INVALID_LINK_MESSAGE = "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu liên kết mới.";
+    public static final String INVALID_CODE_MESSAGE = "Mã xác nhận không hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại hoặc yêu cầu mã mới.";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -53,10 +58,56 @@ public class PasswordResetService {
     private final SessionInvalidator sessionInvalidator;
     private final ObjectProvider<PasswordResetMailer> mailerProvider;
     private final ObjectProvider<Executor> mailExecutorProvider;
+    private final PlatformTransactionManager transactionManager;
+    private final String dummyCodeHash;
 
-    /** Gửi (nếu có thể) liên kết đặt lại. Không bao giờ báo email có tồn tại hay không. */
+    private volatile Supplier<String> codeGenerator = PasswordResetService::newSixDigitCode;
+
+    public PasswordResetService(
+            PasswordResetTokenRepository tokenRepository,
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            AppProperties appProperties,
+            SessionInvalidator sessionInvalidator,
+            ObjectProvider<PasswordResetMailer> mailerProvider,
+            ObjectProvider<Executor> mailExecutorProvider,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.tokenRepository = tokenRepository;
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.appProperties = appProperties;
+        this.sessionInvalidator = sessionInvalidator;
+        this.mailerProvider = mailerProvider;
+        this.mailExecutorProvider = mailExecutorProvider;
+        this.transactionManager = transactionManager;
+        this.dummyCodeHash = passwordEncoder.encode("000000");
+    }
+
+    /** Kiểm tra hệ thống đã cấu hình bộ gửi email thật hay chưa (chỉ phụ thuộc cấu hình, không phụ thuộc tài khoản). */
+    public boolean isMailConfigured() {
+        return resolveMailer().isConfigured();
+    }
+
+    public int tokenTtlMinutes() {
+        return appProperties.getPasswordReset().getTokenTtlMinutes();
+    }
+
+    public int codeTtlMinutes() {
+        return appProperties.getPasswordReset().getCodeTtlMinutes();
+    }
+
+    public int maxCodeAttemptsPerIpPerHour() {
+        return appProperties.getPasswordReset().getMaxCodeAttemptsPerIpPerHour();
+    }
+
+    /** Gửi (nếu có thể) email gồm liên kết + mã 6 chữ số. Không bao giờ lộ email có tồn tại hay không. */
     @Transactional
     public void requestReset(String rawEmail) {
+        // Băm mã trước khi tra cứu tài khoản để mọi nhánh thực hiện đúng 1 phép tính PasswordEncoder
+        String code = codeGenerator.get();
+        String codeHash = passwordEncoder.encode(code);
+
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
         if (email.isEmpty() || email.length() > 150) {
             return;
@@ -75,13 +126,18 @@ public class PasswordResetService {
         }
 
         tokenRepository.invalidateAllForUser(user.getId(), now);
+        User tokenOwner = Optional.ofNullable(userRepository.getReferenceById(user.getId())).orElse(user);
 
         String token = newToken();
-        int ttl = appProperties.getPasswordReset().getTokenTtlMinutes();
+        int tokenTtl = appProperties.getPasswordReset().getTokenTtlMinutes();
+        int codeTtl = appProperties.getPasswordReset().getCodeTtlMinutes();
         tokenRepository.save(PasswordResetToken.builder()
-                .user(user)
+                .user(tokenOwner)
                 .tokenHash(sha256(token))
-                .expiresAt(now.plusMinutes(ttl))
+                .codeHash(codeHash)
+                .expiresAt(now.plusMinutes(tokenTtl))
+                .codeExpiresAt(now.plusMinutes(codeTtl))
+                .codeAttempts(0)
                 .build());
 
         String link = trimTrailingSlash(appProperties.getBaseUrl()) + "/reset-password?token=" + token;
@@ -89,11 +145,9 @@ public class PasswordResetService {
         String fullName = user.getFullName();
         Runnable send = () -> {
             try {
-                PasswordResetMailer mailer = mailerProvider.getIfAvailable(() -> new LoggingPasswordResetMailer(appProperties));
-                mailer.sendResetLink(toEmail, fullName, link, ttl);
+                resolveMailer().sendResetEmail(toEmail, fullName, link, code, tokenTtl, codeTtl);
             } catch (Exception e) {
-                // Lỗi gửi mail không được lộ ra người dùng (cũng sẽ lộ email tồn tại)
-                log.error("Gửi email đặt lại mật khẩu thất bại: {}", e.getMessage());
+                log.error("Gửi email đặt lại mật khẩu thất bại ({})", e.getClass().getSimpleName());
             }
         };
         Executor executor = mailExecutorProvider.getIfUnique();
@@ -104,7 +158,7 @@ public class PasswordResetService {
         }
     }
 
-    /** Token còn dùng được (tồn tại, chưa dùng, chưa hết hạn, tài khoản đang hoạt động)? */
+    /** Token liên kết còn dùng được (tồn tại, chưa dùng, chưa hết hạn, tài khoản đang hoạt động)? */
     @Transactional(readOnly = true)
     public boolean isTokenUsable(String token) {
         if (token == null || token.isBlank() || token.length() > 100) {
@@ -115,25 +169,88 @@ public class PasswordResetService {
                 .isPresent();
     }
 
+    /** Đặt lại mật khẩu bằng liên kết token trong email. */
     @Transactional
     public void resetPassword(String token, String newPassword, String confirmPassword) {
+        validateNewPassword(newPassword, confirmPassword);
+        if (token == null || token.isBlank() || token.length() > 100) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, INVALID_LINK_MESSAGE);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        PasswordResetToken t = tokenRepository.findByTokenHashForUpdate(sha256(token))
+                .filter(x -> usable(x, now))
+                .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR, INVALID_LINK_MESSAGE));
+
+        completePasswordReset(t.getUser(), newPassword, now);
+    }
+
+    /**
+     * Đặt lại mật khẩu bằng email + mã xác nhận 6 chữ số.
+     * - Kiểm tra quy tắc mật khẩu TRƯỚC để mật khẩu quá ngắn/không khớp không làm mất lượt thử mã.
+     * - Khóa dòng PESSIMISTIC_WRITE và commit bộ đếm nhập sai trước khi ném BusinessException.
+     */
+    public void resetPasswordWithCode(String rawEmail, String rawCode, String newPassword, String confirmPassword) {
+        validateNewPassword(newPassword, confirmPassword);
+
+        String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+        String code = rawCode == null ? "" : rawCode.trim().replace(" ", "");
+        boolean validEmailShape = !email.isEmpty() && email.length() <= 150;
+        boolean validCodeShape = code.matches("^\\d{6}$");
+        String candidateForMatch = validCodeShape ? code : "000000";
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        Boolean succeeded = tx.execute(status -> {
+            User lookupUser = validEmailShape
+                    ? userRepository.findByEmailIgnoreCase(email).orElse(null)
+                    : null;
+            List<PasswordResetToken> rows = (lookupUser != null && lookupUser.getStatus() == UserStatus.ACTIVE)
+                    ? tokenRepository.findActiveByUserIdForUpdate(lookupUser.getId())
+                    : List.of();
+            PasswordResetToken t = rows.isEmpty() ? null : rows.get(0);
+            LocalDateTime now = LocalDateTime.now();
+            int maxAttempts = appProperties.getPasswordReset().getCodeMaxAttempts();
+
+            boolean codeUsable = t != null
+                    && t.getUsedAt() == null
+                    && t.getExpiresAt().isAfter(now)
+                    && lookupUser != null
+                    && lookupUser.getStatus() == UserStatus.ACTIVE
+                    && t.getCodeHash() != null
+                    && t.getCodeExpiresAt() != null
+                    && t.getCodeExpiresAt().isAfter(now)
+                    && t.getCodeAttempts() < maxAttempts;
+
+            String targetHash = codeUsable ? t.getCodeHash() : dummyCodeHash;
+            boolean hashMatched = passwordEncoder.matches(candidateForMatch, targetHash);
+
+            if (codeUsable && validCodeShape && hashMatched) {
+                completePasswordReset(lookupUser, newPassword, now);
+                return true;
+            }
+            if (codeUsable) {
+                t.setCodeAttempts(t.getCodeAttempts() + 1);
+                tokenRepository.saveAndFlush(t);
+            }
+            return false;
+        });
+
+        if (!Boolean.TRUE.equals(succeeded)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, INVALID_CODE_MESSAGE);
+        }
+    }
+
+    private void validateNewPassword(String newPassword, String confirmPassword) {
         if (newPassword == null || newPassword.length() < 8 || newPassword.length() > 64) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mật khẩu mới phải từ 8 đến 64 ký tự");
         }
         if (!newPassword.equals(confirmPassword)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mật khẩu nhập lại không khớp");
         }
-        if (token == null || token.isBlank() || token.length() > 100) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, INVALID_LINK_MESSAGE);
-        }
+    }
 
-        // Khóa dòng token: hai yêu cầu đồng thời chỉ một yêu cầu thành công
-        LocalDateTime now = LocalDateTime.now();
-        PasswordResetToken t = tokenRepository.findByTokenHashForUpdate(sha256(token))
-                .filter(x -> usable(x, now))
-                .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR, INVALID_LINK_MESSAGE));
-
-        User user = t.getUser();
+    private void completePasswordReset(User user, String newPassword, LocalDateTime now) {
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setPasswordSet(true);
         userRepository.save(user);
@@ -141,6 +258,14 @@ public class PasswordResetService {
         tokenRepository.invalidateAllForUser(user.getId(), now);
         sessionInvalidator.invalidateUserSessions(user.getId());
         log.info("Đặt lại mật khẩu thành công cho userId={}", user.getId());
+    }
+
+    private PasswordResetMailer resolveMailer() {
+        return mailerProvider.getIfAvailable(() -> new LoggingPasswordResetMailer(appProperties));
+    }
+
+    void setCodeGeneratorForTesting(Supplier<String> generator) {
+        this.codeGenerator = generator != null ? generator : PasswordResetService::newSixDigitCode;
     }
 
     private static boolean usable(PasswordResetToken t, LocalDateTime now) {
@@ -156,7 +281,11 @@ public class PasswordResetService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    static String sha256(String value) {
+    static String newSixDigitCode() {
+        return String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
+    }
+
+    public static String sha256(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

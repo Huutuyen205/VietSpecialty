@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface PasswordResetTokenRepository extends JpaRepository<PasswordResetToken, Long> {
@@ -15,6 +16,10 @@ public interface PasswordResetTokenRepository extends JpaRepository<PasswordRese
     @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM PasswordResetToken t JOIN FETCH t.user WHERE t.tokenHash = :hash")
     Optional<PasswordResetToken> findByTokenHashForUpdate(@Param("hash") String hash);
+
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM PasswordResetToken t WHERE t.user.id = :userId AND t.usedAt IS NULL ORDER BY t.id DESC")
+    List<PasswordResetToken> findActiveByUserIdForUpdate(@Param("userId") Long userId);
 
     @Query("SELECT t FROM PasswordResetToken t JOIN FETCH t.user WHERE t.tokenHash = :hash")
     Optional<PasswordResetToken> findByTokenHash(@Param("hash") String hash);
